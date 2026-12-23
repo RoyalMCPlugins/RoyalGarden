@@ -36,7 +36,7 @@ jobs:
       - name: Check out RoyalSkyblock
         uses: actions/checkout@v7
         with:
-          repository: joogiebear/RoyalSkyblock
+          repository: RoyalMCPlugins/RoyalSkyblock
           path: royalskyblock
 
       # The installed version is the host's own, and it is handed to the build below as

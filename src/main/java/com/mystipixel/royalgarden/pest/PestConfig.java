@@ -30,11 +30,18 @@ public final class PestConfig extends YamlFile {
 
     public PestConfig(File dataFolder, Logger logger) {
         super(dataFolder, "pests.yml", logger, false);
+        load();
     }
 
     @Override
     public void reload() {
         super.reload();
+        if (pests != null) {               // null while the superclass constructor runs the first read
+            load();
+        }
+    }
+
+    private void load() {
         Map<String, PestType> out = new LinkedHashMap<>();
         ConfigurationSection section = yaml().getConfigurationSection("pests");
         if (section != null) {

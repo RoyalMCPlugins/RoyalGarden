@@ -55,6 +55,22 @@ class PestToolsTest {
         writer.close();
     }
 
+    // The superclass constructor reads the file before this class's fields exist, so what it filled was lost.
+    @Test
+    void pestsAreThereAtStartupAndAfterAReload() throws IOException {
+        // an icon that does not exist: checking a real one needs a running server
+        Files.writeString(data.resolve("pests.yml"),
+                "pests:\n  fly: {command: a, icon: no_such}\n  rat: {command: b, icon: no_such}\n");
+        PestConfig config = new PestConfig(data.toFile(), LOGGER);
+        assertEquals(java.util.List.of("fly", "rat"), ids(config));
+        config.reload();
+        assertEquals(java.util.List.of("fly", "rat"), ids(config));
+    }
+
+    private static java.util.List<String> ids(PestConfig config) {
+        return config.pests().stream().map(PestType::id).toList();
+    }
+
     @Test
     void anOldPestsFileSellsNothing() throws IOException {
         Files.writeString(data.resolve("pests.yml"), "enabled: true\n");

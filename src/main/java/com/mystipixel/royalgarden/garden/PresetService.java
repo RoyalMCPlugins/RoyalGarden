@@ -84,7 +84,8 @@ public final class PresetService {
     }
 
     public String display(Cost cost) {
-        return cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
+        return com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
     /**
@@ -132,6 +133,11 @@ public final class PresetService {
         long wait = cooldownLeft(player, state, px, pz, entry);
         if (wait > 0) {
             messages.send(player, "presets-cooldown", "%plot%", plot, "%time%", Durations.format(wait));
+            return false;
+        }
+
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(entry.cost())) {
+            messages.send(player, "not-for-sale");
             return false;
         }
 

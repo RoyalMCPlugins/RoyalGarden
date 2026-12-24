@@ -76,6 +76,9 @@ public final class ComposterConfig extends YamlFile {
         super.reload();
         matter = null;                     // item lookups are rebuilt on next use
         fuel = null;
+        if (parsedCosts != null) {         // null while the superclass constructor runs the first read
+            parsedCosts.clear();
+        }
     }
 
     public boolean enabled() {
@@ -171,7 +174,8 @@ public final class ComposterConfig extends YamlFile {
 
     /** Milliseconds per Compost before upgrades. */
     public long baseInterval() {
-        long millis = Durations.parseMillis(yaml().getString("compost.time", "10m"));
+        long millis = Durations.parseMillis(yaml().getString("compost.time", "10m"), 600_000L,
+                "composter.yml compost.time", logger);
         return millis > 0 ? millis : 600_000L;
     }
 
@@ -250,6 +254,13 @@ public final class ComposterConfig extends YamlFile {
 
     /** In order; its length is the top level. */
     public List<Cost> costs(Upgrade upgrade) {
+        return parsedCosts.computeIfAbsent(upgrade, this::parseCosts);
+    }
+
+    // parsed once per reload, so a bad entry warns once rather than on every menu refresh
+    private java.util.Map<Upgrade, List<Cost>> parsedCosts = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private List<Cost> parseCosts(Upgrade upgrade) {
         ConfigurationSection own = upgrade(upgrade);
         List<String> raw = own != null && own.isList("costs") ? own.getStringList("costs") : DEFAULT_COSTS;
         List<Cost> out = new ArrayList<>(raw.size());
@@ -257,7 +268,7 @@ public final class ComposterConfig extends YamlFile {
             out.add(GardenConfig.parseCost(raw.get(i), "composter.yml upgrades." + upgrade.key() + ".costs[" + i + "]",
                     logger));
         }
-        return out;
+        return List.copyOf(out);
     }
 
     public int maxLevel(Upgrade upgrade) {

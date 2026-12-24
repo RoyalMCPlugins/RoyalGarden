@@ -149,8 +149,14 @@ clearing:
 
 # Which presets players can choose, and what they cost, is in presets.yml.
 presets:
-  # Paste crops, stems, cane, berries etc. at age 0 instead of as captured, so a
-  # fresh preset is a planted farm, not a free harvest. Recommended for contests.
+  # Whether presets paste their crops. Off: a preset lays out the farm (farmland,
+  # water, sand, mycelium, soul sand, fences) and the player plants it. Crops,
+  # stems, cane, cactus, mushrooms and berries are left out, because even a crop
+  # at age 0 drops its seed or the crop itself when broken, so a free preset that
+  # pastes them is a free harvest every cooldown. Turn on only for paid presets.
+  paste-crops: false
+  # When paste-crops is on: paste crops, stems, cane, berries etc. at age 0
+  # instead of as captured, so a fresh preset is a planted farm, not a ripe one.
   reset-crop-age: true
   # Blocks never pasted (they become air), anything harvestable on the spot.
   never-paste:

@@ -233,6 +233,7 @@ public final class RoyalGardenExtension extends Extension {
             }
             return java.util.List.of();
         }
+        com.mystipixel.royalgarden.config.Durations.forgetWarnings();
         config.reload();
         com.mystipixel.royalgarden.garden.Farmhouse.configure(dataDir(), config.yaml().getConfigurationSection("farmhouse"),
                 getLogger());

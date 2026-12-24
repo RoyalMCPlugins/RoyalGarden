@@ -72,6 +72,7 @@ public final class PestService implements Listener {
 
     private static final NamespacedKey ECOMOBS_MOB = NamespacedKey.fromString("ecomobs:mob");
 
+    private final Plugin plugin;
     private final PestConfig config;
     private final PestStore store;
     private final Messages messages;
@@ -91,9 +92,12 @@ public final class PestService implements Listener {
     private java.util.function.DoubleSupplier rateMultiplier = () -> 1.0;
     // Entities spawned while a pest's command runs, or null when none is running.
     private List<Entity> capturing;
+    // Gardens with a pest on its way, and the tick it was called in, so one tick's harvests bring one pest.
+    private final Map<UUID, Integer> calledIn = new HashMap<>();
 
     public PestService(Plugin plugin, PestConfig config, PestStore store, Messages messages, GardenWorlds gardens,
                        Logger logger) {
+        this.plugin = plugin;
         this.config = config;
         this.store = store;
         this.messages = messages;
@@ -146,6 +150,10 @@ public final class PestService implements Listener {
         if (owner == null || !config.enabled() || !owner.equals(GardenWorlds.ownerOf(world)) || config.pests().isEmpty()) {
             return;
         }
+        int tick = Bukkit.getCurrentTick();
+        if (Integer.valueOf(tick).equals(calledIn.get(owner))) {
+            return;
+        }
         int px = GardenLayout.plotAt(block.getX());
         int pz = GardenLayout.plotAt(block.getZ());
         if (!GardenLayout.inGrid(px, pz) || store.readOnly(owner)) {
@@ -172,7 +180,8 @@ public final class PestService implements Listener {
             trap(player, owner, data, plot, random);
             return;
         }
-        spawn(world, null, plot, crop.id(), random);
+        calledIn.put(owner, tick);
+        spawnNextTick(world, null, plot, crop.id(), outcome -> { });
     }
 
     // The pest that would have come is caught instead: part of its reward, and no kill.
@@ -292,13 +301,24 @@ public final class PestService implements Listener {
     }
 
     /**
-     * Spawns a pest now in a loaded Garden, ignoring cooldown and chance but not the caps.
+     * {@link #spawn} on the next tick, and the way to call it: Paper only runs a command dispatched from inside
+     * another command (an admin's {@code /garden pests}, or a harvest made by a command) once that one is over,
+     * so its pest would not be there yet to be found.
+     */
+    public void spawnNextTick(World world, PestType type, int plot, String crop, Consumer<Outcome> then) {
+        Bukkit.getScheduler().runTask(plugin, () -> then.accept(Bukkit.getWorld(world.getUID()) == null
+                ? Outcome.NOT_LOADED : spawn(world, type, plot, crop, ThreadLocalRandom.current())));
+    }
+
+    /**
+     * Spawns a pest now in a loaded Garden, ignoring cooldown and chance but not the caps. Not while a command
+     * is running: see {@link #spawnNextTick}.
      *
      * @param type a kind of pest, or null for a random pick by weight
      * @param plot a plot, or -1 for a random one with room
      * @param crop the crop being farmed, or null
      */
-    public Outcome spawn(World world, PestType type, int plot, String crop, RandomGenerator random) {
+    private Outcome spawn(World world, PestType type, int plot, String crop, RandomGenerator random) {
         UUID owner = GardenWorlds.ownerOf(world);
         if (owner == null) {
             return Outcome.NOT_LOADED;
@@ -394,10 +414,10 @@ public final class PestService implements Listener {
                 return entity;
             }
         }
-        // A command that spawns a tick later, or outside the spawn event: the newest match standing there.
+        // Spawned outside the spawn event: the match standing there that is new, not a mob from before.
         Entity newest = null;
         for (Entity entity : at.getWorld().getNearbyEntities(at, 2, 3, 2)) {
-            if (candidate(entity, type) && (newest == null || entity.getTicksLived() < newest.getTicksLived())) {
+            if (candidate(entity, type) && entity.getTicksLived() <= 1 && (newest == null || entity.getTicksLived() < newest.getTicksLived())) {
                 newest = entity;
             }
         }
@@ -686,6 +706,7 @@ public final class PestService implements Listener {
     public void left(UUID garden) {
         // Their Garden may stay loaded a while; its pests are re-read from disk if they are needed again.
         store.unload(garden);
+        calledIn.remove(garden);
     }
 
     /** {@code %player% %uuid% %pest% %pest_name% %plot% %pests% %kills% %pest_kills% %alive% %currency%} */

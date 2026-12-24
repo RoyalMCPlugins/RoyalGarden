@@ -557,7 +557,9 @@ public final class CommandGarden extends PluginCommand {
     // One of a player's profiles, by name or the start of its id. Null (with a message) if none fits.
     private GardenOwners.Held held(CommandSender sender, UUID player, String name, String which) {
         GardenOwners.Held held = GardenOwners.find(player, which);
-        if (held == null) {
+        if (held == null && GardenOwners.listing(player)) {
+            messages.send(sender, "admin-profiles-loading", "%player%", name);
+        } else if (held == null) {
             messages.send(sender, "admin-no-profile", "%player%", name, "%profile%", which);
         }
         return held;
@@ -573,6 +575,10 @@ public final class CommandGarden extends PluginCommand {
             return;
         }
         String who = found.getName() == null ? name : found.getName();
+        if (GardenOwners.listing(found.getUniqueId())) {
+            messages.send(sender, "admin-profiles-loading", "%player%", who);
+            return;
+        }
         List<GardenOwners.Held> all = GardenOwners.heldBy(found.getUniqueId());
         if (all.isEmpty()) {
             messages.send(sender, "admin-no-garden", "%player%", who);
@@ -1028,10 +1034,15 @@ public final class CommandGarden extends PluginCommand {
                     plot = PestStore.pack(parsed[0], parsed[1]);
                 }
                 World world = Bukkit.getWorld(GardenWorlds.worldName(owner));
-                PestService.Outcome outcome = world == null ? PestService.Outcome.NOT_LOADED
-                        : pests.spawn(world, type, plot, null, java.util.concurrent.ThreadLocalRandom.current());
-                messages.send(sender, "admin-pests-spawn-" + outcome.name().toLowerCase(Locale.ROOT).replace('_', '-'),
-                        "%player%", who, "%plot%", plot < 0 ? "" : PestStore.plotName(plot));
+                String where = plot < 0 ? "" : PestStore.plotName(plot);
+                java.util.function.Consumer<PestService.Outcome> tell = outcome -> messages.send(sender,
+                        "admin-pests-spawn-" + outcome.name().toLowerCase(Locale.ROOT).replace('_', '-'),
+                        "%player%", who, "%plot%", where);
+                if (world == null) {
+                    tell.accept(PestService.Outcome.NOT_LOADED);
+                } else {
+                    pests.spawnNextTick(world, type, plot, null, tell);
+                }
             }
             case "clear" -> {
                 int removed = pests.clear(owner);

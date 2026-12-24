@@ -247,30 +247,43 @@ public final class RoyalGardenExtension extends Extension {
             return java.util.List.of();
         }
         com.mystipixel.royalgarden.config.Durations.forgetWarnings();
-        config.reload();
-        com.mystipixel.royalgarden.garden.Farmhouse.configure(dataDir(), config.yaml().getConfigurationSection("farmhouse"),
-                getLogger());
-        messages.reload();
-        presets.reload();
-        milestoneConfig.reload();
-        levelConfig.reload();
-        visitorConfig.reload();
-        upgradeConfig.reload();
-        composterConfig.reload();                      // after milestones.yml: its crops are organic matter
-        menu.reload();
-        scheduleMilestoneSaves();
-        scheduleVisitorArrivals();
-        visitorNpcs.syncAll();
-        upgradeHolders.compile();                      // after milestones.yml too: crops come from there
-        UpgradeHolders.refreshAll();
-        scheduleComposter();
-        composterBlock.ensureAll();
-        pestConfig.reload();
-        pestHolders.compile();                         // after milestones.yml: %blocks% and %drops% come from there
-        PestHolders.refreshAll();
-        schedulePests();
-        gardens.refreshFarmhouses();                   // a changed farmhouse rebuilds loaded Gardens now, not on next load
-        restartTimers();
+        java.util.List<String> failed = new java.util.ArrayList<>();
+        try {
+            step(failed, "config.yml", config::reload);
+            step(failed, "the farmhouse", () -> com.mystipixel.royalgarden.garden.Farmhouse.configure(dataDir(),
+                    config.yaml().getConfigurationSection("farmhouse"), getLogger()));
+            step(failed, "messages.yml", messages::reload);
+            step(failed, "presets.yml", presets::reload);
+            step(failed, "milestones.yml", milestoneConfig::reload);
+            step(failed, "levels.yml", levelConfig::reload);
+            step(failed, "visitors.yml", visitorConfig::reload);
+            step(failed, "upgrades.yml", upgradeConfig::reload);
+            step(failed, "composter.yml", composterConfig::reload);   // after milestones.yml: its crops are organic matter
+            step(failed, "pests.yml", pestConfig::reload);
+            step(failed, "the desk menu", menu::reload);
+            step(failed, "milestone saves", this::scheduleMilestoneSaves);
+            step(failed, "visitors", () -> {
+                scheduleVisitorArrivals();
+                visitorNpcs.syncAll();
+            });
+            step(failed, "crop upgrade effects", () -> {
+                upgradeHolders.compile();              // after milestones.yml too: crops come from there
+                UpgradeHolders.refreshAll();
+            });
+            step(failed, "the Composter", () -> {
+                scheduleComposter();
+                composterBlock.ensureAll();
+            });
+            step(failed, "pests", () -> {
+                schedulePests();
+                pestHolders.compile();                 // after milestones.yml: %blocks% and %drops% come from there
+                PestHolders.refreshAll();
+            });
+            // a changed farmhouse rebuilds loaded Gardens now, not on next load
+            step(failed, "farmhouses", gardens::refreshFarmhouses);
+        } finally {
+            restartTimers();
+        }
         java.util.List<String> broken = new java.util.ArrayList<>();
         for (Object file : new Object[]{config, messages, milestoneConfig, levelConfig, visitorConfig, upgradeConfig,
                 composterConfig, pestConfig}) {
@@ -281,6 +294,9 @@ public final class RoyalGardenExtension extends Extension {
         if (presets.isBroken()) {
             broken.add("presets.yml");
         }
+        if (!failed.isEmpty()) {
+            getLogger().warning("Reloaded, but not all of it: " + String.join(", ", failed) + " (see above).");
+        }
         if (broken.isEmpty()) {
             getLogger().info("Reloaded config.yml, messages.yml, presets.yml, milestones.yml, levels.yml, "
                     + "visitors.yml, upgrades.yml, composter.yml and pests.yml.");
@@ -289,6 +305,16 @@ public final class RoyalGardenExtension extends Extension {
                     + " copy of each stays in use until it is fixed (see the errors above).");
         }
         return broken;
+    }
+
+    // One part that fails must not stop the ones after it, nor the host's other extensions.
+    private void step(java.util.List<String> failed, String what, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException | LinkageError error) {
+            failed.add(what);
+            getLogger().log(java.util.logging.Level.SEVERE, "Reloading " + what + " failed", error);
+        }
     }
 
     // A host reload cancels every task the host owns, ours included; start again the ones not rescheduled above.

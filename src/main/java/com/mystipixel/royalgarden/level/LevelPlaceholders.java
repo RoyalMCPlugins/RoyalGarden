@@ -34,7 +34,7 @@ public final class LevelPlaceholders {
                 if (!player.isOnline()) {
                     return "0";
                 }
-                if (!levels.config().enabled()) {
+                if (levels.config().isUsable() && !levels.config().enabled()) {
                     return String.valueOf(levels.config().maxLevel());
                 }
                 GardenState state = levels.peekState(GardenOwners.peek(player));

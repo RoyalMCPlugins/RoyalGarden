@@ -60,8 +60,12 @@ public final class MilestoneService {
         }
         long before = store.total(id, crop.id());
         long after = store.add(id, crop.id(), amount);
-        int tierBefore = crop.tierOf(before);
+        int tierBefore = store.paidTier(id, crop.id(), crop.tierOf(before));
         int tierAfter = crop.tierOf(after);
+        store.setPaidTier(id, crop.id(), Math.max(tierBefore, tierAfter));
+        if (tierAfter > tierBefore) {
+            store.save(id);                            // on its way to disk before it is paid
+        }
         for (int tier = tierBefore + 1; tier <= tierAfter; tier++) {
             reach(player, crop, tier, after);
         }

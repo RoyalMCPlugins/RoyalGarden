@@ -42,6 +42,7 @@ public final class GardenState {
     private int barnVersion = 1;
     private String farmhouse;
     private long xp;
+    private int levelPaid;
     private boolean readOnly;
 
     public GardenState(UUID owner) {
@@ -316,6 +317,15 @@ public final class GardenState {
 
     public void setXp(long xp) {
         this.xp = Math.max(0, xp);
+    }
+
+    /** The highest level paid for, so a changed level curve pays none twice and skips none; 0 if not recorded yet. */
+    public int levelPaid() {
+        return levelPaid;
+    }
+
+    public void setLevelPaid(int level) {
+        this.levelPaid = Math.max(0, level);
     }
 
     /** Which {@link GardenBuilder#BARN_VERSION} this Garden's barn was built or last renovated to. */

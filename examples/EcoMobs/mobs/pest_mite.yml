@@ -5,7 +5,10 @@
 # It drops nothing and its kill effects are empty on purpose: RoyalGarden pays
 # the Copper, Garden XP and rewards in pests.yml. Pay here instead and set those
 # to 0 there, so nothing is paid twice.
-mob: silverfish health:6 attack-damage:0.5 scale:0.6
+#
+# Gardens are peaceful by default, and peaceful removes hostile mobs the moment they spawn: keep the base mob
+# one that is not hostile.
+mob: turtle health:6 scale:0.3
 
 category: garden_pests
 

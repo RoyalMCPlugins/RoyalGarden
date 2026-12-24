@@ -45,6 +45,9 @@ public final class GardenLevels {
     }
 
     public int levelOf(GardenState state) {
+        if (!config.isUsable()) {
+            return Math.max(1, state.levelPaid());     // levels.yml is broken: what they are known to have reached
+        }
         return config.enabled() ? config.levelOf(state.xp()) : config.maxLevel();
     }
 
@@ -66,17 +69,29 @@ public final class GardenLevels {
         if (state.readOnly()) {
             return;
         }
-        int before = config.levelOf(state.xp());
+        if (!config.isUsable()) {
+            if (state.levelPaid() > 0) {               // counted now; the levels are paid once the file is fixed
+                state.setXp(state.xp() + amount);
+                gardens.saveLater(state);
+            }
+            return;
+        }
+        int paid = state.levelPaid() > 0 ? state.levelPaid() : config.levelOf(state.xp());
         state.setXp(state.xp() + amount);
-        gardens.saveLater(state);
         int after = config.levelOf(state.xp());
+        state.setLevelPaid(Math.max(paid, after));
+        if (after > paid) {
+            gardens.save(state);                       // on disk before it is paid, so a crash cannot pay it twice
+        } else {
+            gardens.saveLater(state);
+        }
 
         Player online = GardenOwners.onlineOwner(owner);
         if (online != null && reason != null && config.announceXpGains()) {
             messages.actionBar(online, "level-xp-gained", append(placeholders(owner),
                     "%amount%", String.format("%,d", amount), "%reason%", messages.raw(reason)));
         }
-        for (int level = before + 1; level <= after; level++) {
+        for (int level = paid + 1; level <= after; level++) {
             reach(owner, level);
         }
     }
@@ -88,6 +103,7 @@ public final class GardenLevels {
             return;
         }
         state.setXp(xp);
+        state.setLevelPaid(config.isUsable() ? config.levelOf(state.xp()) : 0);
         gardens.save(state);
     }
 
@@ -136,7 +152,6 @@ public final class GardenLevels {
         long next = config.nextThreshold(level);
         long start = config.levelStart(level);
         double fraction = next < 0 ? 1.0 : (double) (xp - start) / Math.max(1, next - start);
-        ConfigurationSection bar = config.progressBar();
         return new String[]{
                 "%level%", String.valueOf(level),
                 "%level_roman%", Tiers.roman(level),
@@ -145,10 +160,7 @@ public final class GardenLevels {
                 "%next%", next < 0 ? messages.raw("level-maxed") : String.format("%,d", next),
                 "%remaining%", next < 0 ? "0" : String.format("%,d", next - xp),
                 "%percent%", String.valueOf((int) Math.floor(fraction * 100)),
-                "%bar%", Tiers.bar(fraction,
-                        bar == null ? 20 : bar.getInt("length", 20),
-                        bar.getString("filled"),
-                        bar.getString("empty"))};
+                "%bar%", config.bar(fraction)};
     }
 
     private static String[] append(String[] base, String... more) {

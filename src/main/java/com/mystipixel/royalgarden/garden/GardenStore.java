@@ -140,6 +140,7 @@ public final class GardenStore {
         state.setBarnVersion(yaml.getInt("barn-version", 1));        // none recorded: the original barn
         state.setFarmhouse(yaml.getString("farmhouse"));
         state.setXp(yaml.getLong("xp", 0));
+        state.setLevelPaid(yaml.getInt("level-paid", 0));
         return state;
     }
 
@@ -241,6 +242,7 @@ public final class GardenStore {
         yaml.set("barn-version", state.barnVersion());
         yaml.set("farmhouse", state.farmhouse());
         yaml.set("xp", state.xp());
+        yaml.set("level-paid", state.levelPaid());
         return yaml.saveToString();
     }
 

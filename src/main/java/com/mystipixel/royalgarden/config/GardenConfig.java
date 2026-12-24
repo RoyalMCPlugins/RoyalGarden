@@ -353,8 +353,8 @@ public final class GardenConfig extends YamlFile {
      *                             amount: 5000
      * </pre>
      *
-     * <p>{@code 0}, or nothing at all, is free. Commas and underscores in the number are allowed
-     * ({@code 5,000 coins}). Anything else that cannot be read, a negative amount included, is logged and
+     * <p>{@code 0}, or nothing at all, is free. Commas, underscores and k/m/b in the number are
+     * allowed ({@code 5,000 coins}, {@code 2.5k coins}). Anything else that cannot be read, a negative amount included, is logged and
      * gives {@link #UNAVAILABLE}.
      */
     public static Cost parseCost(ConfigurationSection parent, String key, Logger log) {
@@ -405,17 +405,26 @@ public final class GardenConfig extends YamlFile {
         return new Cost(currency == null || currency.isBlank() ? "coins" : currency, amount);
     }
 
-    // 5000, 5,000, 5_000 and 1.5 are numbers; null for anything else
+    // 5000, 5,000, 5_000, 1.5, 2.5k, 1.2m and 1b are numbers; null for anything else
     private static Double amount(String raw) {
         if (raw == null) {
             return null;
         }
         String cleaned = raw.trim().replace(",", "").replace("_", "");
+        double times = cleaned.isEmpty() ? 1 : switch (Character.toLowerCase(cleaned.charAt(cleaned.length() - 1))) {
+            case 'k' -> 1_000;
+            case 'm' -> 1_000_000;
+            case 'b' -> 1_000_000_000;
+            default -> 1;
+        };
+        if (times > 1) {
+            cleaned = cleaned.substring(0, cleaned.length() - 1);
+        }
         if (cleaned.isEmpty() || !cleaned.matches("[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?")) {
             return null;
         }
         try {
-            return Double.parseDouble(cleaned);
+            return Double.parseDouble(cleaned) * times;
         } catch (NumberFormatException notANumber) {
             return null;
         }

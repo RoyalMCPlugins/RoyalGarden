@@ -37,7 +37,7 @@ public final class UpgradeConfig extends YamlFile {
     }
 
     public boolean enabled() {
-        return yaml().getBoolean("enabled", true);
+        return isUsable() && yaml().getBoolean("enabled", true);
     }
 
     private ConfigurationSection crop(String crop) {

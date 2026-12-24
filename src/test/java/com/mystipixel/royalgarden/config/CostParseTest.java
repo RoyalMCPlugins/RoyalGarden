@@ -28,6 +28,8 @@ class CostParseTest {
         assertEquals(new Cost("gems", 5000), compact("5_000 gems"));
         assertEquals(new Cost("coins", 1.5), compact("1.5"));
         assertEquals(new Cost("coins", 1_000_000), compact("1e6 coins"));
+        assertEquals(new Cost("coins", 2_500), compact("2.5k coins"));
+        assertEquals(new Cost("gems", 1_200_000), compact("1.2M gems"));
     }
 
     @Test
@@ -40,7 +42,7 @@ class CostParseTest {
 
     @Test
     void anUnreadableCostCannotBeBoughtRatherThanBeingFree() {
-        for (String typo : new String[]{"five thousand coins", "5k coins", "-5 coins", "coins 5000", "NaN coins"}) {
+        for (String typo : new String[]{"five thousand coins", "5kk coins", "k coins", "5x coins", "-5 coins", "coins 5000", "NaN coins"}) {
             Cost cost = compact(typo);
             assertTrue(GardenConfig.isUnavailable(cost), typo);
             assertFalse(cost.isFree(), typo);

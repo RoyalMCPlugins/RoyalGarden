@@ -52,7 +52,7 @@ public class YamlFile {
     /**
      * Re-read the file from disk. A file that fails to parse is logged and left untouched. On a reload the
      * last good copy stays in use; on the first read {@link #isBroken()} says so, and the shipped defaults
-     * are only a fallback for files where that is harmless.
+     * are only a fallback for files where that is harmless. For the others see {@link #isUsable()}.
      */
     public void reload() {
         if (!file.exists()) {
@@ -71,8 +71,9 @@ public class YamlFile {
                             + "fixed: " + error.getMessage());
                     return;
                 }
-                logger.severe(name + " could not be read, so the shipped defaults are in use until it is "
-                        + "fixed: " + error.getMessage());
+                logger.severe(name + " could not be read, so " + (withDefaults ? "the shipped defaults are in use"
+                        : "what it sets up is switched off") + " until it is fixed and reloaded: "
+                        + error.getMessage());
                 loaded = new YamlConfiguration();
             }
         }
@@ -86,6 +87,14 @@ public class YamlFile {
     /** Whether the last read of this file failed to parse (the earlier good copy or the defaults are in use). */
     public boolean isBroken() {
         return broken;
+    }
+
+    /**
+     * False if the file has never been read without an error, so there is nothing to go by. A feature set up by
+     * a file without shipped defaults stays off then, rather than running on fallback prices and rewards.
+     */
+    public boolean isUsable() {
+        return loadedGood || !broken;
     }
 
     public String fileName() {

@@ -27,6 +27,8 @@ public final class MilestoneConfig extends YamlFile {
 
     public enum Counting { BLOCKS, DROPS }
 
+    private static final Pattern VALID_ID = Pattern.compile("[a-z0-9_-]+");
+
     private final Map<String, MilestoneCrop> crops = new LinkedHashMap<>();
     private final Map<Material, MilestoneCrop> byBlock = new EnumMap<>(Material.class);
     // counts() runs on every crop break and growth, so the world rules are parsed once per load and the
@@ -63,7 +65,7 @@ public final class MilestoneConfig extends YamlFile {
         worldPatterns = List.copyOf(patterns);
         countsByWorld.clear();
         ConfigurationSection bar = yaml().getConfigurationSection("progress-bar");
-        barLength = bar == null ? 20 : bar.getInt("length", 20);
+        barLength = bar == null ? 20 : Math.clamp(bar.getInt("length", 20), 1, 100);
         barFilled = bar == null ? "&a|" : bar.getString("filled", "&a|");
         barEmpty = bar == null ? "&7|" : bar.getString("empty", "&7|");
         ConfigurationSection root = yaml().getConfigurationSection("crops");
@@ -76,6 +78,11 @@ public final class MilestoneConfig extends YamlFile {
                 continue;
             }
             String key = id.toLowerCase(Locale.ROOT);
+            if (!VALID_ID.matcher(key).matches()) {
+                logger.warning("milestones.yml: crops." + id + ": an id may only have letters, digits, _ and -;"
+                        + " skipped. Use display-name for the name players see.");
+                continue;
+            }
             Set<Material> blocks = materials(c.getStringList("blocks"), "crops." + id + ".blocks");
             if (blocks.isEmpty()) {
                 logger.warning("milestones.yml: crops." + id + " has no valid blocks; skipped.");
@@ -140,7 +147,7 @@ public final class MilestoneConfig extends YamlFile {
     }
 
     public boolean enabled() {
-        return yaml().getBoolean("enabled", true);
+        return isUsable() && yaml().getBoolean("enabled", true);
     }
 
     public Counting counting() {

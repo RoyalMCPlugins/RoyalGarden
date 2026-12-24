@@ -2,6 +2,7 @@ package com.mystipixel.royalgarden.pest;
 
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
@@ -23,8 +24,6 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
-import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
@@ -131,9 +130,9 @@ public final class PestService implements Listener {
 
     /** From the milestone listener. Maybe brings a pest. */
     public void harvested(Player player, Block block, MilestoneCrop crop) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.of(player);
         World world = block.getWorld();
-        if (!config.enabled() || !owner.equals(GardenWorlds.ownerOf(world)) || config.pests().isEmpty()) {
+        if (owner == null || !config.enabled() || !owner.equals(GardenWorlds.ownerOf(world)) || config.pests().isEmpty()) {
             return;
         }
         int px = GardenLayout.plotAt(block.getX());
@@ -223,7 +222,7 @@ public final class PestService implements Listener {
                 spot.getX(), spot.getY(), spot.getZ(), now));
         data.setLastSpawn(now);
         store.save(owner);
-        Player online = Bukkit.getPlayer(owner);
+        Player online = GardenOwners.onlineOwner(owner);
         if (online != null) {
             messages.send(online, "pest-spawned", placeholders(owner, type, plot));
             sound(online, config.spawnSound());
@@ -255,11 +254,10 @@ public final class PestService implements Listener {
     }
 
     private Entity run(PestType type, Location at, UUID owner, int plot) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
         String command = Messages.fill(type.command(),
                 "%x%", String.valueOf(at.getX()), "%y%", String.valueOf(at.getY()), "%z%", String.valueOf(at.getZ()),
-                "%world%", at.getWorld().getName(), "%player%", player.getName() == null ? owner.toString() : player.getName(),
-                "%uuid%", owner.toString(), "%plot%", PestStore.plotName(plot), "%pest%", type.id());
+                "%world%", at.getWorld().getName(), "%player%", GardenOwners.nameOf(owner),
+                "%uuid%", GardenOwners.playerOf(owner).toString(), "%plot%", PestStore.plotName(plot), "%pest%", type.id());
         List<Entity> spawned = new ArrayList<>();
         List<Entity> outer = capturing;
         capturing = spawned;
@@ -475,7 +473,7 @@ public final class PestService implements Listener {
         store.save(owner);
         changed.accept(owner);
         Player killer = entity.getKiller();
-        if (killer == null || !config.enabled() || (config.ownerOnly() && !killer.getUniqueId().equals(owner))) {
+        if (killer == null || !config.enabled() || (config.ownerOnly() && !owner.equals(GardenOwners.of(killer)))) {
             return;
         }
         int plot = record != null ? record.plot() : plotOf(entity);
@@ -489,7 +487,10 @@ public final class PestService implements Listener {
 
     // Copper, Garden XP, then every stacked reward.
     private void pay(Player killer, String typeId, int plot) {
-        UUID id = killer.getUniqueId();
+        UUID id = GardenOwners.of(killer);
+        if (id == null) {
+            return;                                    // their profile is still loading
+        }
         PestType type = config.pest(typeId);
         if (!store.readOnly(id)) {
             PestStore.Data stats = store.get(id);
@@ -540,17 +541,15 @@ public final class PestService implements Listener {
         }
     }
 
-    // loaded while they are online, so their placeholders read the cache rather than the file
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onJoin(PlayerJoinEvent event) {
-        store.get(event.getPlayer().getUniqueId());
+    /** Loaded while its owner is on it, so their placeholders read the cache rather than the file. */
+    public void arrived(UUID garden) {
+        store.get(garden);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        UUID player = event.getPlayer().getUniqueId();
+    /** The owner left, or switched to another profile. */
+    public void left(UUID garden) {
         // Their Garden may stay loaded a while; its pests are re-read from disk if they are needed again.
-        store.unload(player);
+        store.unload(garden);
     }
 
     /** {@code %player% %uuid% %pest% %pest_name% %plot% %pests% %kills% %pest_kills% %alive% %currency%} */
@@ -567,7 +566,7 @@ public final class PestService implements Listener {
                 "%alive%", String.valueOf(data.total()),
                 "%currency%", currency.get(),
                 "%player%", name(owner),
-                "%uuid%", owner.toString()};
+                "%uuid%", GardenOwners.playerOf(owner).toString()};
     }
 
     /** {@code %alive% %infested% %killed% %max_per_garden%} */
@@ -601,7 +600,7 @@ public final class PestService implements Listener {
             return null;
         }
         String what = params.substring("pests_".length());
-        PestStore.Data data = store.peek(player.getUniqueId());
+        PestStore.Data data = store.peek(GardenOwners.peek(player));
         switch (what) {
             case "alive":
                 return String.valueOf(data.total());
@@ -637,8 +636,7 @@ public final class PestService implements Listener {
     }
 
     private static String name(UUID owner) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
-        return player.getName() == null ? owner.toString() : player.getName();
+        return GardenOwners.nameOf(owner);
     }
 
     static String[] append(String[] base, String... more) {

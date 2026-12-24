@@ -33,6 +33,24 @@ generation:
   # Remove the stone-brick plot walls old versions built. Runs once per Garden.
   clear-legacy-walls: true
 
+# Every RoyalSkyblock profile has its own Garden, Ironman ones included. Coop
+# members share the island, not the Garden: each has their own.
+profiles:
+  # The first start with a Garden per profile gives each existing Garden to its
+  # player's oldest profile that is not Ironman (the oldest one if all are), when
+  # they next join; their other profiles start a new Garden. Before that, every
+  # Garden (worlds and data) is copied to backups/ in this folder, once. Gardens
+  # stay closed until the copy is done, so check there is disk space for it.
+  # To give a Garden to another profile afterwards: /garden move.
+  backup-before-move: true
+  # Delete a Garden when its profile is deleted, or when what its player left on
+  # a coop is claimed or expires (RoyalSkyblock's forfeit rules). With payout
+  # rules the Garden moves with them instead. false keeps it on disk, unused.
+  delete-garden-with-profile: true
+  # A copy of each deleted Garden is kept in deleted/ for this many days.
+  # 0 = for good.
+  keep-deleted-days: 30
+
 # A plot can be bought when it touches (not diagonally) one you already own.
 unlock:
   # Most plots a player may own, farmhouse included. Raise it per rank with the

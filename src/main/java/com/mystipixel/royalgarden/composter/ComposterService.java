@@ -6,6 +6,7 @@ import com.mystipixel.royalgarden.composter.ComposterMath.Machine;
 import com.mystipixel.royalgarden.composter.ComposterMath.Status;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalgarden.visitor.VisitorService;
 import com.mystipixel.royalskyblock.currency.Cost;
@@ -16,10 +17,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 
@@ -36,7 +33,7 @@ import java.util.logging.Logger;
  * admin command) catches it up from {@code last-tick} first; online players are also caught up on a
  * timer so they hear when it stops. Upgrades are machine properties, so plain config, not libreforge.
  */
-public final class ComposterService implements Listener {
+public final class ComposterService {
 
     /** Pays Garden XP: owner, amount. */
     public interface XpSink {
@@ -106,7 +103,10 @@ public final class ComposterService implements Listener {
             return;
         }
         for (Player player : Bukkit.getOnlinePlayers()) {
-            update(player.getUniqueId());
+            UUID owner = GardenOwners.of(player);
+            if (owner != null) {
+                update(owner);
+            }
         }
     }
 
@@ -140,7 +140,7 @@ public final class ComposterService implements Listener {
         data.addMade(result.made() + result.bonus());
         store.saveLater(owner);
         Status after = ComposterMath.status(result.state(), machine);
-        Player online = Bukkit.getPlayer(owner);
+        Player online = GardenOwners.onlineOwner(owner);
         if (online != null && before == Status.RUNNING && after != Status.RUNNING && config.notifyStopped()) {
             messages.send(online, "composter-stopped-" + after.name().toLowerCase(Locale.ROOT).replace('_', '-'),
                     placeholders(owner));
@@ -152,7 +152,10 @@ public final class ComposterService implements Listener {
      * whether anything went in.
      */
     public boolean insert(Player player, Kind kind, boolean all) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return false;
+        }
         if (!usable(player)) {
             return false;
         }
@@ -228,7 +231,7 @@ public final class ComposterService implements Listener {
             messages.send(player, "composter-disabled");
             return false;
         }
-        if (store.readOnly(player.getUniqueId())) {
+        if (store.readOnly(GardenOwners.of(player))) {
             messages.send(player, "composter-unreadable");
             return false;
         }
@@ -237,7 +240,10 @@ public final class ComposterService implements Listener {
 
     /** As much as their inventory holds. */
     public boolean collect(Player player) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return false;
+        }
         if (!usable(player)) {
             return false;
         }
@@ -335,7 +341,10 @@ public final class ComposterService implements Listener {
 
     /** Charge, then save, then refund if the save failed. */
     public boolean buy(Player player, Upgrade upgrade) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return false;
+        }
         if (!usable(player)) {
             return false;
         }
@@ -440,7 +449,7 @@ public final class ComposterService implements Listener {
         long next = ComposterMath.untilNext(state, machine);
         return new String[]{
                 "%player%", name(owner),
-                "%uuid%", owner.toString(),
+                "%uuid%", GardenOwners.playerOf(owner).toString(),
                 "%matter%", number(state.matter()),
                 "%matter_cap%", number(matterCap),
                 "%matter_percent%", percent(state.matter(), matterCap),
@@ -495,7 +504,7 @@ public final class ComposterService implements Listener {
             return null;
         }
         String what = params.substring("composter_".length());
-        ComposterStore.Data data = store.peek(player.getUniqueId());
+        ComposterStore.Data data = store.peek(GardenOwners.peek(player));
         Machine machine = machine(data);
         ComposterMath.State state = data.state();
         long now = System.currentTimeMillis();
@@ -529,9 +538,8 @@ public final class ComposterService implements Listener {
         return null;
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        UUID owner = event.getPlayer().getUniqueId();
+    /** The owner left, or switched to another profile: it runs on, and catches up when next touched. */
+    public void left(UUID owner) {
         update(owner);
         store.unload(owner);
     }
@@ -557,8 +565,7 @@ public final class ComposterService implements Listener {
     }
 
     private static String name(UUID owner) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
-        return player.getName() == null ? owner.toString() : player.getName();
+        return GardenOwners.nameOf(owner);
     }
 
     private static String[] append(String[] base, String... more) {

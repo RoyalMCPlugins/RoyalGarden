@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.upgrade;
 
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
 import com.mystipixel.royalskyblock.libreforge.RoyalHolder;
@@ -111,7 +112,10 @@ public final class UpgradeHolders implements HolderProvider {
         if (compiled.isEmpty() || !upgrades.config().enabled() || !appliesHere(player)) {
             return List.of();
         }
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.of(player);
+        if (owner == null) {
+            return List.of();
+        }
         List<ProvidedHolder> out = new ArrayList<>();
         for (Map.Entry<String, Map<Integer, ProvidedHolder>> crop : compiled.entrySet()) {
             int level = upgrades.store().level(owner, crop.getKey());
@@ -129,7 +133,7 @@ public final class UpgradeHolders implements HolderProvider {
         return switch (upgrades.config().applyIn()) {
             case EVERYWHERE -> true;
             case GARDENS -> GardenWorlds.isGarden(world);
-            case OWN_GARDEN -> player.getUniqueId().equals(GardenWorlds.ownerOf(world));
+            case OWN_GARDEN -> GardenOwners.owns(player, world);
         };
     }
 

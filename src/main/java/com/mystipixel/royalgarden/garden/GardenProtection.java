@@ -125,8 +125,7 @@ public final class GardenProtection implements Listener {
         if (!GardenWorlds.isGarden(world) || player.hasPermission(BYPASS)) {
             return null;
         }
-        UUID owner = GardenWorlds.ownerOf(world);
-        if (!player.getUniqueId().equals(owner) && !config.visitorsCanBuild()) {
+        if (!GardenOwners.owns(player, world) && !config.visitorsCanBuild()) {
             return "deny-visitor";
         }
         if (config.protect("floor") && block.getY() <= GardenLayout.floorY()) {
@@ -284,7 +283,7 @@ public final class GardenProtection implements Listener {
         if (player.hasPermission(BYPASS)) {
             return;
         }
-        boolean visitor = !player.getUniqueId().equals(GardenWorlds.ownerOf(block.getWorld()));
+        boolean visitor = !GardenOwners.owns(player, block.getWorld());
         if (event.getAction() == Action.PHYSICAL) {
             if (isProtected(block) || visitor) {
                 event.setCancelled(true);

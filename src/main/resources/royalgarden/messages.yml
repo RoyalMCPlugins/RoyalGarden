@@ -7,6 +7,8 @@ prefix: "&2&lGarden &8» &r"
 garden-opening: "&7Opening your Garden…"
 garden-welcome: "&aWelcome to your Garden. &7Talk to Sam, or use /desk."
 garden-open-failed: "&cYour Garden could not be opened. The error is in the server log."
+# While it is not known yet which of their profiles' Gardens to open (moments after joining).
+garden-loading: "&7Your Garden is still loading, try again in a moment."
 garden-unreadable: "&cYour Garden's data could not be read. Please contact staff; nothing has been lost."
 
 # %plot% %cost% %count% (farmable plots now owned, the farmhouse not counted)
@@ -42,8 +44,8 @@ presets-confirm: "&eThis replaces &lEVERYTHING&e on plot &f%plot%&e with &f%pres
 # %preset% %cost%
 presets-cannot-afford: "&f%preset%&c costs &e%cost%&c."
 presets-failed: "&cThat preset could not be read, so nothing was changed. Please tell staff."
-# %preset% %plot%
-presets-build-failed: "&cBuilding &f%preset%&c on plot &f%plot%&c failed, so you have been refunded. Please tell staff."
+# A rebuild failed, or could not be finished after a restart. %cost%
+presets-refunded: "&eA plot rebuild you paid for could not be finished, so you have been refunded %cost%&e. Please tell staff."
 # %preset% %plot%
 presets-applying: "&aBuilding &f%preset%&a on plot &f%plot%&a… &7Stand back, it takes about a minute."
 # %plot% %percent% %required%
@@ -122,6 +124,7 @@ visitor-bazaar-generic: "the purchase did not go through."
 visitor-bazaar-cannot-afford: "&cBuying the missing items costs &6%cost%&c, more than you have."
 visitor-bazaar-left: "the visitor left before everything was bought."
 visitor-bazaar-busy: "&cYour last Bazaar purchase is still going through."
+visitor-bazaar-ironman: "&cThis profile cannot trade on the Bazaar."
 visitor-bazaar-nothing: "&aYou already have everything; accept the offer."
 # %items%: missing items the Bazaar can't sell now (not listed, frozen, buying turned off, or over its
 # order limit), joined by visitor-missing-separator
@@ -219,7 +222,19 @@ clearing-done: "&aPlot &f%plot%&a is clear. You can build on it now."
 
 # Admin (/garden <subcommand>).
 no-permission: "&cYou cannot do that."
-admin-help: "&7/garden&8: &7go to your Garden. &7/garden milestones&8: &7your Crop Milestones. &7/garden visitors&8: &7your visitors. &7/garden upgrades&8: &7crop upgrades. &7/garden composter&8: &7your Composter. &7/garden pests&8: &7your pests. Admin: &fcapture <name>, apply <name>, flat, bedrock, default [name], delete <name>, presets, reload, reset <player> [world], unlock|lock|clear <player> <plot>, farmhouse [set|unset <spot>], visit <player>, info <player>, milestones <player>, milestone <player> <crop> <amount>|reset, level <player>, xp <player> give|take|set <amount>, visitor <player> add [visitor]|clear|stats|reset-stats, upgrade <player> <crop> <level>|reset, composter <player> give-matter|give-fuel <amount>|collect|reset, pests <player> spawn [pest] [plot]|clear|stats|reset-stats"
+admin-help: "&7/garden&8: &7go to your Garden. &7/garden milestones&8: &7your Crop Milestones. &7/garden visitors&8: &7your visitors. &7/garden upgrades&8: &7crop upgrades. &7/garden composter&8: &7your Composter. &7/garden pests&8: &7your pests. Admin: &fcapture <name>, apply <name>, flat, bedrock, default [name], delete <name>, presets, reload, reset <player> [world], unlock|lock|clear <player> <plot>, farmhouse [set|unset <spot>], visit <player>, info <player>, profiles <player>, move <player> <from profile> <to profile>, milestones <player>, milestone <player> <crop> <amount>|reset, level <player>, xp <player> give|take|set <amount>, visitor <player> add [visitor]|clear|stats|reset-stats, upgrade <player> <crop> <level>|reset, composter <player> give-matter|give-fuel <amount>|collect|reset, pests <player> spawn [pest] [plot]|clear|stats|reset-stats"
+# Wherever an admin command takes <player>, <player>:<profile> means that profile's Garden.
+# %player% %profile%
+admin-no-profile: "&c%player% has no profile '%profile%'. See /garden profiles %player%."
+admin-profiles-header: "&a%player%'s Gardens:"
+# %profile% %profile_id% %gamemode% %current% %unlocked% %level%
+admin-profiles-line: "&f  %profile% &8(%profile_id%, %gamemode%)&7: %unlocked% plots, level %level%%current%"
+admin-profiles-line-empty: "&f  %profile% &8(%profile_id%, %gamemode%)&7: no Garden yet%current%"
+admin-profiles-current: " &e(playing)"
+admin-move-usage: "&c/garden move <player> <from profile> <to profile>  &7(they trade places if both have one)"
+# %player% %from% %to%
+admin-moved: "&a%player%'s Garden on '%from%' is now on '%to%'."
+admin-move-failed: "&cThere is no Garden on that profile of %player%'s to move."
 admin-stand-in-garden: "&cStand in a Garden first."
 admin-stand-on-plot: "&cStand on the plot you want to use."
 admin-capture-usage: "&cName the preset: /garden capture <name>  (a-z, 0-9, _ and - only)"
@@ -315,4 +330,4 @@ admin-pests-cleared: "&aRemoved %amount% pest(s) from %player%'s Garden."
 # %player% %alive% %infested% %killed% %max_per_garden%
 admin-pests-stats: "&a%player%&7: %alive%/%max_per_garden% pests alive, %infested% plot(s) infested, %killed% killed."
 admin-pests-reset: "&aReset %player%'s pest kills."
-console-help: "&7From the console: garden xp|level|milestone|visitor|upgrade|composter|pests|reset|unlock|lock|clear|info|reload …"
+console-help: "&7From the console: garden xp|level|milestone|visitor|upgrade|composter|pests|reset|unlock|lock|clear|info|profiles|move|reload …"

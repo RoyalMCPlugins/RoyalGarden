@@ -3,6 +3,7 @@ package com.mystipixel.royalgarden.pest;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalskyblock.util.Text;
@@ -52,6 +53,9 @@ public final class PestMenu {
             messages.send(player, "pests-disabled");
             return;
         }
+        if (GardenOwners.ofOrTell(player) == null) {
+            return;
+        }
         int grid = GardenLayout.grid();
         int rows = grid + 1;
         int columnOffset = (9 - grid) / 2 + 1;
@@ -76,7 +80,7 @@ public final class PestMenu {
     }
 
     private ItemStack plotIcon(Player viewer, int plot) {
-        UUID owner = viewer.getUniqueId();
+        UUID owner = GardenOwners.of(viewer);
         GardenState state = gardens.state(owner);
         int px = PestStore.px(plot);
         int pz = PestStore.pz(plot);
@@ -110,7 +114,10 @@ public final class PestMenu {
     }
 
     private void locate(Player player, int plot) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         PestStore.Data data = service.store().get(owner);
         PestStore.Alive first = null;
         for (PestStore.Alive pest : data.alive().values()) {
@@ -155,7 +162,10 @@ public final class PestMenu {
         int rows = Math.min(6, Math.max(1, (shown + 8) / 9) + 1);
         MenuBuilder builder = Menu.builder(rows).setTitle(Text.legacy(string("log.title")));
         boolean[][] used = new boolean[rows + 1][10];
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         PestStore.Data data = service.store().get(owner);
         for (int i = 0; i < shown; i++) {
             PestType type = all.get(i);
@@ -198,7 +208,7 @@ public final class PestMenu {
             return;
         }
         var slot = Slot.builder((player, shown) -> ItemSpec.build(section(key), fallback,
-                service.statPlaceholders(player.getUniqueId())));
+                service.statPlaceholders(GardenOwners.of(player))));
         if (click != null) {
             slot = slot.onLeftClick((event, s, clicked) -> click.accept((Player) event.getWhoClicked()));
         }

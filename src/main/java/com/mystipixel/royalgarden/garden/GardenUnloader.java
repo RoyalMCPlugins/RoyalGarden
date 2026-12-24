@@ -35,7 +35,8 @@ public final class GardenUnloader {
     // world name to when it was first seen empty; present only while empty and loaded
     private final Map<String, Long> emptySince = new ConcurrentHashMap<>();
     private final Set<String> unloading = ConcurrentHashMap.newKeySet();
-    private long lastAutosave = System.currentTimeMillis();
+    // world name to when its last autosave started, while occupied
+    private final Map<String, Long> savedAt = new ConcurrentHashMap<>();
 
     public GardenUnloader(Plugin plugin, GardenConfig config, IslandWorldService worlds, GardenWorlds gardens,
                           BuildQueue queue, Logger logger) {
@@ -58,10 +59,7 @@ public final class GardenUnloader {
         long now = System.currentTimeMillis();
         long graceMillis = config.unloadGraceSeconds() * 1000L;
         long autosaveMillis = config.autosaveMinutes() * 60_000L;
-        boolean autosave = autosaveMillis > 0 && now - lastAutosave >= autosaveMillis;
-        if (autosave) {
-            lastAutosave = now;
-        }
+        List<String> due = new ArrayList<>();
         List<World> ready = new ArrayList<>();
         Set<String> seen = new java.util.HashSet<>();
         for (World world : Bukkit.getWorlds()) {
@@ -80,8 +78,8 @@ public final class GardenUnloader {
             }
             if (!world.getPlayers().isEmpty()) {
                 emptySince.remove(name);
-                if (autosave) {
-                    save(name);
+                if (now - savedAt.computeIfAbsent(name, opened -> now) >= autosaveMillis && autosaveMillis > 0) {
+                    due.add(name);
                 }
                 continue;
             }
@@ -99,6 +97,13 @@ public final class GardenUnloader {
                 ready.add(world);
             }
         }
+        savedAt.keySet().retainAll(seen);
+        // the longest unsaved first, and enough each second to get through them all in time
+        due.sort(Comparator.comparingLong(name -> savedAt.getOrDefault(name, 0L)));
+        for (String name : due.subList(0, Math.min(due.size(), savesPerPass(savedAt.size(), autosaveMillis)))) {
+            savedAt.put(name, now);
+            save(name);
+        }
         emptySince.keySet().retainAll(seen);   // unloaded or deleted elsewhere: a re-created Garden starts fresh
         ready.sort(Comparator.comparingLong(world -> emptySince.getOrDefault(world.getName(), now)));
         int budget = config.maxUnloadsPerTick();
@@ -107,15 +112,17 @@ public final class GardenUnloader {
         }
     }
 
+    // Spread over the interval instead of every Garden in the same tick.
+    static int savesPerPass(int gardens, long autosaveMillis) {
+        long passes = Math.max(1, autosaveMillis / 1000 / 2);
+        return (int) Math.max(1, (gardens + passes - 1) / passes);
+    }
+
     private void save(String name) {
         if (gardens.isBusy(name)) {
             return;                         // the save in flight is recent enough
         }
-        CompletableFuture<Void> saved = worlds.saveIsland(name).exceptionally(error -> {
-            logger.warning("Could not save Garden '" + name + "': " + error.getMessage());
-            return null;
-        });
-        gardens.track(name, saved);
+        gardens.saveWorld(name);
     }
 
     private void unload(World world) {

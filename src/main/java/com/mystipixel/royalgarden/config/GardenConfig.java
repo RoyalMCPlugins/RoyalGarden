@@ -284,6 +284,21 @@ public final class GardenConfig extends YamlFile {
         return name == null || name.isBlank() ? fallback : name.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** Whether every Garden is copied before the one-time move to a Garden per profile. */
+    public boolean backupBeforeMove() {
+        return yaml().getBoolean("profiles.backup-before-move", true);
+    }
+
+    /** Whether a Garden goes with its profile, or with a coop its player is no longer in. */
+    public boolean deleteGardenWithProfile() {
+        return yaml().getBoolean("profiles.delete-garden-with-profile", true);
+    }
+
+    /** How long the copy of a deleted Garden is kept; 0 for good. */
+    public int keepDeletedDays() {
+        return Math.max(0, yaml().getInt("profiles.keep-deleted-days", 30));
+    }
+
     /** Where a reset Garden's occupants are sent; blank means the host's {@code spawn.world}. */
     public String evacuateWorld() {
         return yaml().getString("admin.evacuate-world", "");

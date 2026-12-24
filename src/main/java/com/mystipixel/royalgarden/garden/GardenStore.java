@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalskyblock.currency.Cost;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -58,7 +59,12 @@ public final class GardenStore {
     }
 
     public boolean exists(UUID owner) {
-        return cache.containsKey(owner) || writer.exists(fileFor(owner));
+        return cache.containsKey(owner) || isSaved(owner);
+    }
+
+    /** Whether anything was saved for it, not only looked at. */
+    public boolean isSaved(UUID owner) {
+        return writer.exists(fileFor(owner));
     }
 
     private File fileFor(UUID owner) {
@@ -114,6 +120,22 @@ public final class GardenStore {
                 state.clearingByKey().put(k, new int[]{total, Math.clamp(progress.getInt("cleared"), 0, total)});
             }
         });
+        readMap(yaml.getConfigurationSection("paid"), (k, v) -> {
+            if (v instanceof ConfigurationSection cost && cost.getDouble("amount") > 0) {
+                state.paidByKey().put(k, new GardenState.Owed(profile(cost.getString("profile")),
+                        new Cost(cost.getString("currency", ""), cost.getDouble("amount"))));
+            }
+        });
+        List<GardenState.Owed> owed = new ArrayList<>();
+        for (Map<?, ?> raw : yaml.getMapList("owed")) {
+            if (raw.get("currency") != null && raw.get("amount") instanceof Number amount) {
+                Object profile = raw.get("profile");
+                owed.add(new GardenState.Owed(profile(profile == null ? null : profile.toString()),
+                        new Cost(raw.get("currency").toString(), amount.doubleValue())));
+            }
+        }
+        state.setOwed(owed);
+        state.debrisTypes().addAll(yaml.getStringList("debris-types"));
         state.setLegacyWallsCleared(yaml.getBoolean("legacy-walls-cleared", false));
         state.setBarnVersion(yaml.getInt("barn-version", 1));        // none recorded: the original barn
         state.setFarmhouse(yaml.getString("farmhouse"));
@@ -200,6 +222,21 @@ public final class GardenStore {
             yaml.set(path + ".total", entry.getValue()[0]);
             yaml.set(path + ".cleared", entry.getValue()[1]);
         }
+        for (Map.Entry<Integer, GardenState.Owed> entry : state.paidByKey().entrySet()) {
+            int[] plot = GardenState.plotOf(entry.getKey());
+            String path = "paid." + GardenLayout.plotName(plot[0], plot[1]);
+            describe(entry.getValue()).forEach((key, value) -> yaml.set(path + "." + key, value));
+        }
+        List<Map<String, Object>> owed = new ArrayList<>();
+        for (GardenState.Owed payment : state.owed()) {
+            owed.add(describe(payment));
+        }
+        if (!owed.isEmpty()) {
+            yaml.set("owed", owed);
+        }
+        if (!state.debrisTypes().isEmpty()) {
+            yaml.set("debris-types", state.debrisTypes().stream().sorted().toList());
+        }
         yaml.set("legacy-walls-cleared", state.legacyWallsCleared());
         yaml.set("barn-version", state.barnVersion());
         yaml.set("farmhouse", state.farmhouse());
@@ -246,6 +283,24 @@ public final class GardenStore {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException notAtomic) {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static Map<String, Object> describe(GardenState.Owed payment) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("currency", payment.cost().currency());
+        out.put("amount", payment.cost().amount());
+        if (payment.profile() != null) {
+            out.put("profile", payment.profile().toString());
+        }
+        return out;
+    }
+
+    private static UUID profile(String raw) {
+        try {
+            return raw == null ? null : UUID.fromString(raw);
+        } catch (IllegalArgumentException notAnId) {
+            return null;
         }
     }
 }

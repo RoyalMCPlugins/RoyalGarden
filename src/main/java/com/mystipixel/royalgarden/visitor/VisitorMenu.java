@@ -4,6 +4,7 @@ import com.destroystokyo.paper.profile.PlayerProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.gui.menu.Menu;
 import com.willfp.eco.core.gui.menu.MenuBuilder;
@@ -64,7 +65,10 @@ public final class VisitorMenu {
             messages.send(player, "visitors-disabled");
             return;
         }
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         List<Offer> queue = service.store().get(owner).queue();
         int shown = Math.min(36, Math.max(queue.size(), 1));
         int rows = Math.min(6, (shown + 8) / 9 + 1);
@@ -101,7 +105,7 @@ public final class VisitorMenu {
 
     private ItemStack entry(Player player, Offer offer) {
         VisitorType type = service.config().visitor(offer.visitor());
-        String[] placeholders = append(service.placeholders(player.getUniqueId(), offer),
+        String[] placeholders = append(service.placeholders(GardenOwners.of(player), offer),
                 "%items%", itemLines(player, offer), "%rewards%", rewardLines(offer));
         return ItemSpec.build(section("entry"), type == null ? Material.VILLAGER_SPAWN_EGG : type.icon(), placeholders);
     }
@@ -127,7 +131,10 @@ public final class VisitorMenu {
             messages.send(player, "visitors-disabled");
             return;
         }
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         List<VisitorType> all = new ArrayList<>(service.config().visitors());
         int perPage = 45;
         int pages = Math.max(1, (all.size() + perPage - 1) / perPage);
@@ -194,7 +201,10 @@ public final class VisitorMenu {
     }
 
     public void openOffer(Player player, String offerId) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         Offer offer = service.store().get(owner).offer(offerId);
         if (offer == null) {
             messages.send(player, "visitor-gone");
@@ -246,7 +256,7 @@ public final class VisitorMenu {
                 })
                 .build());
         used[4][7] = true;
-        if (bazaar.active() && !items.isEmpty()) {
+        if (bazaar.activeFor(player) && !items.isEmpty()) {
             Map<String, String> listings = bazaar.listings(offer);
             ConfigurationSection spec = section("offer.bazaar");
             int column = Math.clamp(spec == null ? 5 : spec.getInt("column", 5), 1, 9);
@@ -367,7 +377,7 @@ public final class VisitorMenu {
             return;
         }
         var slot = Slot.builder((player, shown) -> ItemSpec.build(section(key), fallback,
-                service.statPlaceholders(player.getUniqueId())));
+                service.statPlaceholders(GardenOwners.of(player))));
         if (click != null) {
             slot = slot.onLeftClick((event, s, clicked) -> click.accept((Player) event.getWhoClicked()));
         }

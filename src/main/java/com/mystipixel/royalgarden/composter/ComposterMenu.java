@@ -3,6 +3,7 @@ package com.mystipixel.royalgarden.composter;
 import com.mystipixel.royalgarden.composter.ComposterConfig.Upgrade;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.gui.menu.Menu;
 import com.willfp.eco.core.gui.menu.MenuBuilder;
@@ -14,6 +15,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -39,11 +41,15 @@ public final class ComposterMenu {
             messages.send(player, "composter-disabled");
             return;
         }
-        if (composter.store().readOnly(player.getUniqueId())) {
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
+        if (composter.store().readOnly(owner)) {
             messages.send(player, "composter-unreadable");
             return;
         }
-        composter.update(player.getUniqueId());
+        composter.update(owner);
         ConfigurationSection menu = config.menu();
         int rows = Math.clamp(menu.getInt("rows", 6), 3, 6);
         MenuBuilder builder = Menu.builder(rows).setTitle(Text.legacy(
@@ -51,24 +57,24 @@ public final class ComposterMenu {
         boolean[][] used = new boolean[rows + 1][10];
 
         place(builder, used, rows, section(menu, "matter"), 2, 3, Material.WHEAT,
-                viewer -> composter.placeholders(viewer.getUniqueId()),
+                viewer -> composter.placeholders(GardenOwners.of(viewer)),
                 slot -> slot
                         .onLeftClick((event, s, clicked) -> act(event.getWhoClicked(), clicked,
                                 who -> composter.insert(who, ComposterService.Kind.MATTER, false)))
                         .onRightClick((event, s, clicked) -> act(event.getWhoClicked(), clicked,
                                 who -> composter.insert(who, ComposterService.Kind.MATTER, true))));
         place(builder, used, rows, section(menu, "fuel"), 2, 7, Material.COAL,
-                viewer -> composter.placeholders(viewer.getUniqueId()),
+                viewer -> composter.placeholders(GardenOwners.of(viewer)),
                 slot -> slot
                         .onLeftClick((event, s, clicked) -> act(event.getWhoClicked(), clicked,
                                 who -> composter.insert(who, ComposterService.Kind.FUEL, false)))
                         .onRightClick((event, s, clicked) -> act(event.getWhoClicked(), clicked,
                                 who -> composter.insert(who, ComposterService.Kind.FUEL, true))));
         place(builder, used, rows, section(menu, "status"), 2, 5, Material.COMPOSTER,
-                viewer -> composter.placeholders(viewer.getUniqueId()),
+                viewer -> composter.placeholders(GardenOwners.of(viewer)),
                 slot -> slot.onLeftClick((event, s, clicked) -> act(event.getWhoClicked(), clicked, who -> { })));
         place(builder, used, rows, section(menu, "collect"), 3, 5, Material.BONE_MEAL,
-                viewer -> composter.placeholders(viewer.getUniqueId()),
+                viewer -> composter.placeholders(GardenOwners.of(viewer)),
                 slot -> slot.onLeftClick((event, s, clicked) -> act(event.getWhoClicked(), clicked, composter::collect)));
 
         int column = 3;
@@ -118,7 +124,11 @@ public final class ComposterMenu {
 
     private void act(org.bukkit.entity.HumanEntity clicker, Menu clicked, Consumer<Player> action) {
         Player who = (Player) clicker;
-        composter.update(who.getUniqueId());
+        UUID owner = GardenOwners.ofOrTell(who);
+        if (owner == null) {
+            return;
+        }
+        composter.update(owner);
         action.accept(who);
         clicked.refresh(who);
     }
@@ -138,10 +148,10 @@ public final class ComposterMenu {
     }
 
     private ItemStack upgradeIcon(Player player, Upgrade upgrade) {
-        ComposterStore.Data data = composter.store().get(player.getUniqueId());
+        ComposterStore.Data data = composter.store().get(GardenOwners.of(player));
         boolean maxed = composter.nextCost(data, upgrade) == null;
         return ItemSpec.build(composter.config().upgradeIcon(upgrade, maxed), Material.ANVIL,
-                composter.upgradePlaceholders(player.getUniqueId(), upgrade));
+                composter.upgradePlaceholders(GardenOwners.of(player), upgrade));
     }
 
     private static ConfigurationSection section(ConfigurationSection parent, String key) {

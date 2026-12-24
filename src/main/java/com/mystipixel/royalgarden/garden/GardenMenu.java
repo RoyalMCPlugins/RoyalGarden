@@ -17,6 +17,7 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -89,7 +90,9 @@ public final class GardenMenu {
     }
 
     public void open(Player player) {
-        menu.open(player);
+        if (GardenOwners.ofOrTell(player) != null) {
+            menu.open(player);
+        }
     }
 
     private ConfigurationSection items() {
@@ -164,7 +167,7 @@ public final class GardenMenu {
     }
 
     private ItemStack icon(Player player, int px, int pz) {
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(GardenOwners.of(player));
         String plot = GardenLayout.plotName(px, pz);
         ConfigurationSection items = items();
 
@@ -177,7 +180,7 @@ public final class GardenMenu {
         }
         if (state.isUnlocked(px, pz)) {
             World here = player.getWorld();
-            boolean building = player.getUniqueId().equals(GardenWorlds.ownerOf(here))
+            boolean building = GardenOwners.owns(player, here)
                     && worlds.isBuilding(here, px, pz);
             String preset = state.presetOn(px, pz);
             PresetLibrary.Entry entry = preset == null ? null : worlds.presets().entry(preset);
@@ -210,14 +213,14 @@ public final class GardenMenu {
     }
 
     private ItemStack summary(Player player) {
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(GardenOwners.of(player));
         String[] base = {
                 // Farmable plots only: the farmhouse cannot be farmed, so a full board is 24, not 25.
                 "%unlocked%", String.valueOf(state.purchasedCount()),
                 "%total%", String.valueOf(GardenLayout.farmableCount()),
                 "%limit%", String.valueOf(unlocks.farmableLimit(player)),
                 "%size%", String.valueOf(GardenLayout.plotSize())};
-        String[] level = levelPlaceholders.apply(player.getUniqueId());
+        String[] level = levelPlaceholders.apply(GardenOwners.of(player));
         String[] all = new String[base.length + level.length];
         System.arraycopy(base, 0, all, 0, base.length);
         System.arraycopy(level, 0, all, base.length, level.length);
@@ -229,7 +232,7 @@ public final class GardenMenu {
     }
 
     private void leftClick(Player player, Menu clicked, int px, int pz) {
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(GardenOwners.of(player));
         if (state.isUnlocked(px, pz)) {
             visit(player, px, pz);
             return;
@@ -240,7 +243,7 @@ public final class GardenMenu {
     }
 
     private void rightClick(Player player, int px, int pz) {
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(GardenOwners.of(player));
         if (GardenLayout.isCentre(px, pz) || !state.isUnlocked(px, pz)) {
             return;
         }
@@ -258,14 +261,21 @@ public final class GardenMenu {
     private void visit(Player player, int px, int pz) {
         player.closeInventory();
         World here = player.getWorld();
-        if (player.getUniqueId().equals(GardenWorlds.ownerOf(here))) {
+        if (GardenOwners.owns(player, here)) {
             player.teleportAsync(standingSpot(here, px, pz));
             return;
         }
-        worlds.open(player.getUniqueId()).whenComplete((world, error) -> {
+        UUID garden = GardenOwners.ofOrTell(player);
+        if (garden == null) {
+            return;
+        }
+        worlds.open(garden).whenComplete((world, error) -> {
             if (error != null || world == null) {
                 messages.send(player, "garden-open-failed");
                 return;
+            }
+            if (!garden.equals(GardenOwners.of(player)) || !worlds.isLoaded(garden)) {
+                return;                                // left, or switched to another profile, while it opened
             }
             player.teleportAsync(standingSpot(world, px, pz));
         });
@@ -314,7 +324,7 @@ public final class GardenMenu {
     }
 
     private ItemStack presetIcon(Player player, PresetLibrary.Entry entry, int px, int pz) {
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(GardenOwners.of(player));
         long wait = presetService.cooldownLeft(player, state, px, pz, entry);
         boolean current = entry.id().equals(state.presetOn(px, pz));
         String status;

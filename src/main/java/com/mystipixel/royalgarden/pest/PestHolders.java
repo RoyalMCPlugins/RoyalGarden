@@ -1,6 +1,7 @@
 package com.mystipixel.royalgarden.pest;
 
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.milestone.MilestoneConfig;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
@@ -88,7 +89,7 @@ public final class PestHolders implements HolderProvider, Listener {
         World world = player.getWorld();
         UUID owner = GardenWorlds.ownerOf(world);
         if (owner == null || !config.enabled()
-                || (config.appliesTo() == PestConfig.AppliesTo.OWNER && !owner.equals(player.getUniqueId()))) {
+                || (config.appliesTo() == PestConfig.AppliesTo.OWNER && !owner.equals(GardenOwners.of(player)))) {
             return List.of();
         }
         Location at = player.getLocation();

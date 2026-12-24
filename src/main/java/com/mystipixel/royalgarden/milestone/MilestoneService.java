@@ -1,6 +1,7 @@
 package com.mystipixel.royalgarden.milestone;
 
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -53,7 +54,10 @@ public final class MilestoneService {
         if (amount <= 0 || !config.enabled()) {
             return;
         }
-        UUID id = player.getUniqueId();
+        UUID id = GardenOwners.of(player);
+        if (id == null) {
+            return;                                    // their profile is still loading
+        }
         long before = store.total(id, crop.id());
         long after = store.add(id, crop.id(), amount);
         int tierBefore = crop.tierOf(before);

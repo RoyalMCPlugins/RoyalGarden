@@ -1,12 +1,12 @@
 package com.mystipixel.royalgarden.level;
 
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
@@ -71,7 +71,7 @@ public final class GardenLevels {
         gardens.saveLater(state);
         int after = config.levelOf(state.xp());
 
-        Player online = Bukkit.getPlayer(owner);
+        Player online = GardenOwners.onlineOwner(owner);
         if (online != null && reason != null && config.announceXpGains()) {
             messages.actionBar(online, "level-xp-gained", append(placeholders(owner),
                     "%amount%", String.format("%,d", amount), "%reason%", messages.raw(reason)));
@@ -92,11 +92,11 @@ public final class GardenLevels {
     }
 
     private void reach(UUID owner, int level) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
-        String name = player.getName() == null ? owner.toString() : player.getName();
-        String[] placeholders = append(placeholders(owner), "%player%", name, "%uuid%", owner.toString(),
+        UUID playerId = GardenOwners.playerOf(owner);
+        String[] placeholders = append(placeholders(owner), "%player%", GardenOwners.nameOf(owner), "%uuid%",
+                playerId.toString(),
                 "%reached%", String.valueOf(level), "%reached_roman%", Tiers.roman(level));
-        Player online = player.getPlayer();
+        Player online = Bukkit.getPlayer(playerId);
         if (online != null) {
             messages.send(online, "level-up", placeholders);
             String sound = config.levelUpSound();

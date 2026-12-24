@@ -405,7 +405,7 @@ public final class RoyalGardenExtension extends Extension {
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
         UnlockService unlocks = new UnlockService(config, messages, currency, gardens, getLogger());
-        PresetService presetService = new PresetService(config, messages, currency, gardens);
+        PresetService presetService = new PresetService(config, messages, currency, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
         this.sam = new Sam(getPlugin(), config, menu);
         this.protection = new GardenProtection(gardens, config, messages);
@@ -604,6 +604,10 @@ public final class RoyalGardenExtension extends Extension {
     // Everything kept per Garden is loaded as its player arrives on it and let go as they leave.
     private void followOwners(RoyalSkyblockPlugin host, File data, PresetService presetService) {
         owners.onArrive((player, garden) -> {
+            // a chest boat or minecart of the Garden just left opens from the saddle
+            if (GardenWorlds.isGarden(player.getWorld()) && !GardenOwners.owns(player, player.getWorld())) {
+                player.leaveVehicle();
+            }
             visitors.welcome(garden);
             pests.arrived(garden);
             presetService.settle(player, garden);
@@ -665,12 +669,11 @@ public final class RoyalGardenExtension extends Extension {
      * Safe to call again: it does nothing once open or while the move runs.
      */
     private void openGardens() {
-        if (owners.isOpen() || moving) {
+        if (moving) {
             return;
         }
         if (owners.initialised()) {
             owners.open();
-            return;
         }
         if (profileMove != null) {
             profileMove.cancel();
@@ -678,7 +681,11 @@ public final class RoyalGardenExtension extends Extension {
         profileMove = Bukkit.getScheduler().runTaskTimer(getPlugin(), () -> {
             if (gardens.backendReady()) {
                 profileMove.cancel();
-                moveToProfiles();
+                if (owners.isOpen()) {
+                    owners.retryDeletes();
+                } else {
+                    moveToProfiles();
+                }
             }
         }, 1L, 20L);
     }

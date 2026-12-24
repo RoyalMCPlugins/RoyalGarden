@@ -1,10 +1,14 @@
 package com.mystipixel.royalgarden.garden;
 
 import com.mystipixel.royalgarden.config.Messages;
+import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.DoubleChest;
+import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Trident;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -12,6 +16,10 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.PlayerLeashEntityEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEntityEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
@@ -21,6 +29,9 @@ import org.bukkit.event.player.PlayerPickupArrowEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
 import org.bukkit.event.player.PlayerUnleashEntityEvent;
 import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.inventory.BlockInventoryHolder;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 
 import java.util.function.Predicate;
 
@@ -68,6 +79,57 @@ public final class VisitorProtection implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onArrow(PlayerPickupArrowEvent event) {
         refuse(event.getPlayer(), event.getArrow().getWorld(), event, false);
+    }
+
+    // A trident would be left for whoever finds it; other arrows may be shot (at pests) but not collected.
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onLaunch(ProjectileLaunchEvent event) {
+        if (event.getEntity().getShooter() instanceof Player player
+                && event.getEntity() instanceof AbstractArrow arrow && outsider(player, arrow.getWorld())) {
+            if (arrow instanceof Trident) {
+                refuse(player, arrow.getWorld(), event, true);
+            } else {
+                arrow.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onOpen(InventoryOpenEvent event) {
+        if (event.getPlayer() instanceof Player player && isClosedTo(player, event.getInventory())) {
+            event.setCancelled(true);
+            messages.actionBar(player, "deny-visitor");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player && isClosedTo(player, event.getView().getTopInventory())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player && isClosedTo(player, event.getView().getTopInventory())) {
+            event.setCancelled(true);
+        }
+    }
+
+    // A chest boat, minecart or donkey is opened from the saddle without a click on it. Containers that are
+    // blocks are up to visitors-can-interact, except for the same player on another profile.
+    private static boolean isClosedTo(Player player, Inventory inventory) {
+        InventoryHolder holder = inventory.getHolder(false);
+        if (holder instanceof Player) {
+            return false;
+        }
+        if (holder instanceof Entity entity) {
+            return outsider(player, entity.getWorld());
+        }
+        Location at = holder instanceof BlockInventoryHolder || holder instanceof DoubleChest
+                ? inventory.getLocation() : null;
+        return at != null && outsider(player, at.getWorld())
+                && player.getUniqueId().equals(GardenOwners.playerOf(GardenWorlds.ownerOf(at.getWorld())));
     }
 
     // Dropped items could be left for a hopper, or for the Garden's owner on another profile.

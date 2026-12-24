@@ -8,9 +8,12 @@ import com.mystipixel.royalskyblock.currency.CurrencyService;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.logging.Logger;
 
 /**
  * Choosing a preset for a plot from the desk. Applying one is destructive and, in a contest, valuable,
@@ -30,15 +33,18 @@ public final class PresetService {
     private final Messages messages;
     private final CurrencyService currency;
     private final GardenWorlds worlds;
+    private final Logger logger;
     private final Map<UUID, Armed> armed = new HashMap<>();
     private java.util.function.ToIntFunction<UUID> levels;
     private ClearingService clearing;
 
-    public PresetService(GardenConfig config, Messages messages, CurrencyService currency, GardenWorlds worlds) {
+    public PresetService(GardenConfig config, Messages messages, CurrencyService currency, GardenWorlds worlds,
+                         Logger logger) {
         this.config = config;
         this.messages = messages;
         this.currency = currency;
         this.worlds = worlds;
+        this.logger = logger;
     }
 
     /** Refuse presets on plots that still have debris to clear. */
@@ -186,18 +192,35 @@ public final class PresetService {
             return;                                    // paid when they are next on that Garden
         }
         GardenState state = worlds.state(garden);
-        java.util.List<Cost> owed = state.owed();
-        if (owed.isEmpty() || state.readOnly()) {
+        if (state.owed().isEmpty() || state.readOnly()) {
             return;
         }
-        state.setOwed(java.util.List.of());
+        UUID profile = GardenOwners.profileOf(garden);
+        List<GardenState.Owed> pay = new ArrayList<>();
+        List<GardenState.Owed> keep = new ArrayList<>();
+        for (GardenState.Owed owed : state.owed()) {
+            if (!currency.isDefined(owed.cost().currency())) {
+                logger.warning(player.getName() + " is owed " + owed.cost().amount() + " " + owed.cost().currency()
+                        + " for a plot rebuild, but that currency is not set up any more; kept until it is.");
+                keep.add(owed);
+            } else if (owed.profile() == null || owed.profile().equals(profile)) {
+                pay.add(owed);
+            } else {
+                keep.add(owed);
+            }
+        }
+        if (pay.isEmpty()) {
+            return;
+        }
+        List<GardenState.Owed> before = state.owed();
+        state.setOwed(keep);
         if (!worlds.save(state)) {
-            state.setOwed(owed);
+            state.setOwed(before);
             return;
         }
-        for (Cost cost : owed) {
-            currency.refund(player, cost);
-            messages.send(player, "presets-refunded", "%cost%", display(cost));
+        for (GardenState.Owed owed : pay) {
+            currency.refund(player, owed.cost());
+            messages.send(player, "presets-refunded", "%cost%", currency.format(owed.cost()));
         }
     }
 }

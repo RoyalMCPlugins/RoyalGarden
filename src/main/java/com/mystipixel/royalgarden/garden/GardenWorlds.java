@@ -18,6 +18,7 @@ import org.bukkit.plugin.Plugin;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -96,7 +97,7 @@ public final class GardenWorlds {
 
     /** Whether anything was ever saved or built for this Garden; unlike {@link #hasGarden}, not just looked at. */
     public boolean isInUse(UUID owner) {
-        return store.isSaved(owner) || isLoaded(owner);
+        return store.isSaved(owner) || isLoaded(owner) || isOpening(owner);
     }
 
     /** Told a Garden's id once its world has unloaded and its owner is not on it, so caches can let go of it. */
@@ -314,7 +315,7 @@ public final class GardenWorlds {
             GardenState state = store.get(owner);
             state.setPending(px, pz, label);
             if (paid != null) {
-                state.setPaid(px, pz, paid);
+                state.setPaid(px, pz, new GardenState.Owed(GardenOwners.profileOf(owner), paid));
             }
             store.save(state);
         }
@@ -642,7 +643,11 @@ public final class GardenWorlds {
         int queued = 0;
         for (int px = 0; px < GardenLayout.grid(); px++) {
             for (int pz = 0; pz < GardenLayout.grid(); pz++) {
-                if (GardenBuilder.isGenerated(world, px, pz) || queue.isBuilding(world.getName(), px, pz)) {
+                if (queue.isBuilding(world.getName(), px, pz)) {
+                    continue;
+                }
+                int firstRow = GardenBuilder.firstMissingRow(world, px, pz);
+                if (firstRow >= GardenLayout.plotSize()) {
                     continue;
                 }
                 // The farmhouse plot is never templated: stamping a farm over it would delete the barn,
@@ -650,7 +655,7 @@ public final class GardenWorlds {
                 PlotTemplate preset = GardenLayout.isCentre(px, pz) ? null : fill;
                 queue.submit(new BuildQueue.Job(world.getName(), px, pz, preset, GardenBuilder.Base.FLAT,
                         palette(), pasteRules(), false, GardenBuilder.ceiling(config.maxTemplateHeight()),
-                        0L, null));
+                        0L, null).from(firstRow));
                 queued++;
             }
         }
@@ -739,7 +744,14 @@ public final class GardenWorlds {
                 return afterOpen(inFlight, () -> reset(owner, true, evacuateTo));
             }
         }
+        List<GardenState.Owed> owed = store.get(owner).everythingOwed();
         store.reset(owner);
+        if (!owed.isEmpty()) {                         // money is not part of what a reset takes away
+            GardenState fresh = store.get(owner);
+            fresh.setOwed(owed);
+            store.save(fresh);
+            onOwed.accept(owner);
+        }
         if (!wipeWorld) {
             return CompletableFuture.completedFuture(null);
         }

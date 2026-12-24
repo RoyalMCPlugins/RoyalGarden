@@ -274,7 +274,7 @@ public final class GardenMenu {
                 messages.send(player, "garden-open-failed");
                 return;
             }
-            if (!garden.equals(GardenOwners.of(player))) {
+            if (!garden.equals(GardenOwners.of(player)) || !worlds.isLoaded(garden)) {
                 return;                                // left, or switched to another profile, while it opened
             }
             player.teleportAsync(standingSpot(world, px, pz));

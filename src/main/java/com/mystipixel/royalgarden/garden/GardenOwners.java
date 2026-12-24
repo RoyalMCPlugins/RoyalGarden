@@ -257,7 +257,6 @@ public final class GardenOwners implements Listener {
             return;
         }
         open = true;
-        retryDeletes();
         for (Player online : Bukkit.getOnlinePlayers()) {
             HostProfiles profiles = host.get();
             UUID profile = profiles == null ? null : profiles.activeProfile(online.getUniqueId());
@@ -270,9 +269,6 @@ public final class GardenOwners implements Listener {
     /** After a host reload, which cancels every task of the host's, ours included. */
     public void resume() {
         resolving.clear();
-        if (open) {
-            retryDeletes();
-        }
         if (saveQueued) {
             saveQueued = false;
             saveNow();
@@ -612,7 +608,8 @@ public final class GardenOwners implements Listener {
         runDelete(garden, why);
     }
 
-    private void retryDeletes() {
+    /** Finishes deletes that failed or were cut short. Only once worlds can be read. */
+    public void retryDeletes() {
         for (Map.Entry<UUID, String> entry : Map.copyOf(deleting).entrySet()) {
             runDelete(entry.getKey(), entry.getValue());
         }

@@ -85,6 +85,12 @@ public final class BuildQueue {
             this.whenDone = whenDone;
         }
 
+        /** Continues a plot whose rows before this one are already there. */
+        Job from(int firstRow) {
+            this.row = firstRow;
+            return this;
+        }
+
         boolean covers(String worldName, int x, int z) {
             return world.equals(worldName) && px == x && pz == z;
         }

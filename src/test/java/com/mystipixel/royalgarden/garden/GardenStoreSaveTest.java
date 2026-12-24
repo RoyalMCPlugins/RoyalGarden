@@ -46,7 +46,8 @@ class GardenStoreSaveTest {
         UUID id = UUID.randomUUID();
         YamlWriter writer = new YamlWriter(LOGGER);
         GardenState state = new GardenStore(data.toFile(), LOGGER, writer).get(id);
-        state.setPaid(1, 2, new Cost("coins", 5000));
+        GardenState.Owed payment = new GardenState.Owed(UUID.randomUUID(), new Cost("coins", 5000));
+        state.setPaid(1, 2, payment);
         state.setLastApplied(1, 2, 99);
         state.debrisTypes().add("OAK_LEAVES");
         assertTrue(new GardenStore(data.toFile(), LOGGER, writer).save(state));
@@ -55,12 +56,13 @@ class GardenStoreSaveTest {
         GardenState read = restarted.get(id);
         assertTrue(read.debrisTypes().contains("OAK_LEAVES"));
         assertEquals(List.of(), read.owed());
+        assertEquals(List.of(payment), read.everythingOwed());
         assertTrue(read.owePaid(1, 2));
         assertFalse(read.owePaid(1, 2), "owed once");
         assertEquals(0, read.lastApplied(1, 2));
         restarted.save(read);
 
-        assertEquals(List.of(new Cost("coins", 5000)),
+        assertEquals(List.of(payment),
                 new GardenStore(data.toFile(), LOGGER, writer).get(id).owed());
         writer.close();
     }

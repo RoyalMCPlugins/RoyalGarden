@@ -718,7 +718,7 @@ public final class CommandGarden extends PluginCommand {
             return;
         }
         worlds.open(owner).whenComplete((world, error) -> {
-            if (error != null || world == null) {
+            if (error != null || world == null || !worlds.isLoaded(owner)) {
                 messages.send(sender, "garden-open-failed");
                 return;
             }
@@ -1078,7 +1078,7 @@ public final class CommandGarden extends PluginCommand {
                 messages.send(player, "garden-open-failed");
                 return;
             }
-            if (!garden.equals(GardenOwners.of(player))) {
+            if (!garden.equals(GardenOwners.of(player)) || !worlds.isLoaded(garden)) {
                 return;                                // left, or switched to another profile, while it opened
             }
             // open() completes on the main thread with the world prepared (Sam included), so the player can be

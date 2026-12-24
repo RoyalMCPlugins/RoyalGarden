@@ -200,12 +200,13 @@ class GardenOwnersTest {
         assertEquals(List.of(), deleted);
         assertNotEquals(PLAYER, owners.gardenFor(PLAYER, FIRST));
         owners.open();
+        owners.retryDeletes();
         assertEquals(List.of(PLAYER), deleted);
         owners.deactivate();
 
         deleted.clear();
         owners = start();
-        owners.open();
+        owners.retryDeletes();
         assertEquals(List.of(), deleted, "done once");
     }
 

@@ -122,13 +122,16 @@ public final class GardenStore {
         });
         readMap(yaml.getConfigurationSection("paid"), (k, v) -> {
             if (v instanceof ConfigurationSection cost && cost.getDouble("amount") > 0) {
-                state.paidByKey().put(k, new Cost(cost.getString("currency", ""), cost.getDouble("amount")));
+                state.paidByKey().put(k, new GardenState.Owed(profile(cost.getString("profile")),
+                        new Cost(cost.getString("currency", ""), cost.getDouble("amount"))));
             }
         });
-        List<Cost> owed = new ArrayList<>();
+        List<GardenState.Owed> owed = new ArrayList<>();
         for (Map<?, ?> raw : yaml.getMapList("owed")) {
             if (raw.get("currency") != null && raw.get("amount") instanceof Number amount) {
-                owed.add(new Cost(raw.get("currency").toString(), amount.doubleValue()));
+                Object profile = raw.get("profile");
+                owed.add(new GardenState.Owed(profile(profile == null ? null : profile.toString()),
+                        new Cost(raw.get("currency").toString(), amount.doubleValue())));
             }
         }
         state.setOwed(owed);
@@ -219,15 +222,14 @@ public final class GardenStore {
             yaml.set(path + ".total", entry.getValue()[0]);
             yaml.set(path + ".cleared", entry.getValue()[1]);
         }
-        for (Map.Entry<Integer, Cost> entry : state.paidByKey().entrySet()) {
+        for (Map.Entry<Integer, GardenState.Owed> entry : state.paidByKey().entrySet()) {
             int[] plot = GardenState.plotOf(entry.getKey());
             String path = "paid." + GardenLayout.plotName(plot[0], plot[1]);
-            yaml.set(path + ".currency", entry.getValue().currency());
-            yaml.set(path + ".amount", entry.getValue().amount());
+            describe(entry.getValue()).forEach((key, value) -> yaml.set(path + "." + key, value));
         }
         List<Map<String, Object>> owed = new ArrayList<>();
-        for (Cost cost : state.owed()) {
-            owed.add(Map.of("currency", cost.currency(), "amount", cost.amount()));
+        for (GardenState.Owed payment : state.owed()) {
+            owed.add(describe(payment));
         }
         if (!owed.isEmpty()) {
             yaml.set("owed", owed);
@@ -281,6 +283,24 @@ public final class GardenStore {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException notAtomic) {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static Map<String, Object> describe(GardenState.Owed payment) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("currency", payment.cost().currency());
+        out.put("amount", payment.cost().amount());
+        if (payment.profile() != null) {
+            out.put("profile", payment.profile().toString());
+        }
+        return out;
+    }
+
+    private static UUID profile(String raw) {
+        try {
+            return raw == null ? null : UUID.fromString(raw);
+        } catch (IllegalArgumentException notAnId) {
+            return null;
         }
     }
 }

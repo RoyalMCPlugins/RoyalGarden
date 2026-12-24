@@ -22,6 +22,10 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GardenState {
 
+    /** Money for a rebuild, and the profile that paid it; {@code profile} is null if that was not known. */
+    public record Owed(UUID profile, Cost cost) {
+    }
+
     private final UUID owner;
     // kept in unlock order; iterate it only while holding its lock (see plots())
     private final Set<Integer> unlocked = Collections.synchronizedSet(new LinkedHashSet<>());
@@ -31,8 +35,8 @@ public final class GardenState {
     private final Map<Integer, Integer> overgrowth = new ConcurrentHashMap<>();
     private final Map<Integer, int[]> clearing = new ConcurrentHashMap<>();
     // what a player paid for a rebuild that has not finished, and what is owed for ones that never will
-    private final Map<Integer, Cost> paid = new ConcurrentHashMap<>();
-    private final List<Cost> owed = Collections.synchronizedList(new ArrayList<>());
+    private final Map<Integer, Owed> paid = new ConcurrentHashMap<>();
+    private final List<Owed> owed = Collections.synchronizedList(new ArrayList<>());
     private final Set<String> debrisTypes = ConcurrentHashMap.newKeySet();
     private boolean legacyWallsCleared;
     private int barnVersion = 1;
@@ -168,12 +172,12 @@ public final class GardenState {
         return out;
     }
 
-    /** What was paid for the rebuild under way on this plot; null or a free cost for nothing. */
-    public void setPaid(int px, int pz, Cost cost) {
-        if (cost == null || cost.isFree()) {
+    /** What was paid for the rebuild under way on this plot; null for nothing. */
+    public void setPaid(int px, int pz, Owed payment) {
+        if (payment == null || payment.cost().isFree()) {
             paid.remove(key(px, pz));
         } else {
-            paid.put(key(px, pz), cost);
+            paid.put(key(px, pz), payment);
         }
     }
 
@@ -182,29 +186,36 @@ public final class GardenState {
      * again at once. Returns whether anything was paid.
      */
     public boolean owePaid(int px, int pz) {
-        Cost cost = paid.remove(key(px, pz));
-        if (cost == null) {
+        Owed payment = paid.remove(key(px, pz));
+        if (payment == null) {
             return false;
         }
-        owed.add(cost);
+        owed.add(payment);
         lastApplied.remove(key(px, pz));
         return true;
     }
 
-    public List<Cost> owed() {
+    public List<Owed> owed() {
         synchronized (owed) {
             return List.copyOf(owed);
         }
     }
 
-    public void setOwed(List<Cost> costs) {
+    /** What is owed, and what was paid for rebuilds still under way. */
+    public List<Owed> everythingOwed() {
+        List<Owed> all = new ArrayList<>(owed());
+        all.addAll(paid.values());
+        return all;
+    }
+
+    public void setOwed(List<Owed> payments) {
         synchronized (owed) {
             owed.clear();
-            owed.addAll(costs);
+            owed.addAll(payments);
         }
     }
 
-    Map<Integer, Cost> paidByKey() {
+    Map<Integer, Owed> paidByKey() {
         return paid;
     }
 

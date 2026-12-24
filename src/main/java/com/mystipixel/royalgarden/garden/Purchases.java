@@ -57,7 +57,7 @@ public final class Purchases {
             return false;
         }
         if (reported(cost)) {
-            econGuard.report(player, kind.action, cost.amount(), balance.applyAsDouble(player), false, item);
+            econGuard.report(player, kind.action, cost.amount(), balance(player), false, item);
         }
         return true;
     }
@@ -67,12 +67,21 @@ public final class Purchases {
             currency.refund(player, cost);
             return;
         }
-        double before = balance.applyAsDouble(player);
+        double before = balance(player);
         currency.refund(player, cost);
-        double after = balance.applyAsDouble(player);
-        // the host doesn't say whether the economy accepted it
-        if (after > before) {
+        double after = balance(player);
+        // the host doesn't say whether the economy accepted it; only a balance that stayed put says it didn't
+        if (!(after <= before)) {
             econGuard.report(player, kind.action + "-refund", cost.amount(), after, true, item);
+        }
+    }
+
+    // NaN when it can't be read: that must never stop a purchase or a refund
+    private double balance(Player player) {
+        try {
+            return balance.applyAsDouble(player);
+        } catch (RuntimeException | LinkageError unreadable) {
+            return Double.NaN;
         }
     }
 

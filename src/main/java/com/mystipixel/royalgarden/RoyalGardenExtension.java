@@ -437,8 +437,7 @@ public final class RoyalGardenExtension extends Extension {
         owners.activate();
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
-        Purchases purchases = new Purchases(currency,
-                player -> host.vault() == null ? 0 : host.vault().balance(player), new EconGuardHook(getLogger()));
+        Purchases purchases = new Purchases(currency, host::purseBalance, new EconGuardHook(getLogger()));
         UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
         PresetService presetService = new PresetService(config, messages, purchases, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);

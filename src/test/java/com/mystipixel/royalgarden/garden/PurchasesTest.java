@@ -20,11 +20,17 @@ class PurchasesTest {
 
     private static final Cost COINS = new Cost("coins", 5000);
 
+    private double purse = 8000;
+    private boolean unreadable;
     private final CurrencyService currency = mock(CurrencyService.class);
     private final EconGuardHook econGuard = mock(EconGuardHook.class);
     private final Player player = mock(Player.class);
-    private final Purchases purchases = new Purchases(currency, who -> purse, econGuard);
-    private double purse = 8000;
+    private final Purchases purchases = new Purchases(currency, who -> {
+        if (unreadable) {
+            throw new IllegalStateException("economy database is down");
+        }
+        return purse;
+    }, econGuard);
 
     @BeforeEach
     void setUp() {
@@ -64,6 +70,16 @@ class PurchasesTest {
             purchases.refund(player, cost, Purchases.Kind.PRESET, "wheat");
         }
         verifyNoReports();
+    }
+
+    @Test
+    void anUnreadableBalanceNeverStopsAPurchaseOrRefund() {
+        unreadable = true;
+        assertTrue(purchases.charge(player, COINS, Purchases.Kind.PLOT, "A1"));
+        purchases.refund(player, COINS, Purchases.Kind.PLOT, "A1");
+        verify(currency).refund(player, COINS);
+        verify(econGuard).report(player, "plot-unlock", 5000, Double.NaN, false, "A1");
+        verify(econGuard).report(player, "plot-unlock-refund", 5000, Double.NaN, true, "A1");
     }
 
     @Test

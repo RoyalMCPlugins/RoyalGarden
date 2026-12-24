@@ -72,6 +72,11 @@ public final class Durations {
         return fallback;
     }
 
+    /** So a typo made again after a reload is logged again. */
+    public static void forgetWarnings() {
+        WARNED.clear();
+    }
+
     /** Whether {@code raw} is a duration this class reads: digits and d/h/m/s units, a bare number for seconds. */
     public static boolean isValid(String raw) {
         if (raw == null) {

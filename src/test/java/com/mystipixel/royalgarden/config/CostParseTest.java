@@ -27,6 +27,7 @@ class CostParseTest {
         assertEquals(new Cost("coins", 5000), compact("5,000 coins"));
         assertEquals(new Cost("gems", 5000), compact("5_000 gems"));
         assertEquals(new Cost("coins", 1.5), compact("1.5"));
+        assertEquals(new Cost("coins", 1_000_000), compact("1e6 coins"));
     }
 
     @Test
@@ -51,7 +52,8 @@ class CostParseTest {
         assertEquals(new Cost("coins", 5000), fromYaml("cost:\n  currency: coins\n  amount: \"5,000\"\n"));
         assertEquals(new Cost("gems", 250), fromYaml("cost:\n  currency: gems\n  amount: 250\n"));
         assertTrue(GardenConfig.isUnavailable(fromYaml("cost:\n  currency: coins\n  amount: lots\n")));
-        assertTrue(fromYaml("cost:\n  currency: coins\n").isFree());
+        assertTrue(GardenConfig.isUnavailable(fromYaml("cost:\n  currency: gems\n  amout: 50\n")));
+        assertTrue(fromYaml("cost:\n  currency: coins\n  amount: 0\n").isFree());
     }
 
     @Test

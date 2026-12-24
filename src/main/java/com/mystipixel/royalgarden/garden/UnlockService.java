@@ -78,6 +78,9 @@ public final class UnlockService {
         return levels.level(player.getUniqueId()) < terms.gardenLevel() ? terms.gardenLevel() : 0;
     }
 
+    // bad cost-scaling values already logged; terms() runs on every menu draw
+    private final java.util.Set<Double> warnedScaling = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** {@code purchase} counts from 1. */
     public Terms terms(int px, int pz, int purchase) {
         ConfigurationSection root = config.yaml().getConfigurationSection("unlock");
@@ -92,6 +95,14 @@ public final class UnlockService {
         } else {
             Cost base = GardenConfig.parseCost(fallback, "cost", logger);
             double scaling = fallback == null ? 1.0 : fallback.getDouble("cost-scaling", 1.0);
+            if (!(scaling > 0)) {
+                // 0 or negative would make every plot after the first free or negative-priced
+                if (warnedScaling.add(scaling)) {
+                    logger.warning("config.yml unlock.default.cost-scaling must be above 0 (got " + scaling
+                            + "); using 1 until it is fixed.");
+                }
+                scaling = 1.0;
+            }
             double amount = base.amount() * Math.pow(scaling, Math.max(0, purchase - 1));
             cost = GardenConfig.isUnavailable(base) || !Double.isFinite(amount) ? GardenConfig.UNAVAILABLE
                     : new Cost(base.currency(), Math.round(amount * 100.0) / 100.0);

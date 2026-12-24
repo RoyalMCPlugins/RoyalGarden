@@ -136,7 +136,8 @@ public final class GardenConfig extends YamlFile {
      * Every block a preset could hand out as a harvest: crops and stems (even at age 0 most drop their seed or
      * the crop itself), cane, cactus, bamboo, mushrooms, berries and the fruit blocks. Unless {@code
      * presets.paste-crops} is on, a preset pastes none of them: it lays out the farm (farmland, water, sand,
-     * mycelium, soul sand) and the player plants it.
+     * mycelium, soul sand) and the player plants it. Hay and dried kelp blocks are in it too: they craft back
+     * into the crop.
      */
     public static Set<Material> crops() {
         return CropSet.ALL;
@@ -154,7 +155,7 @@ public final class GardenConfig extends YamlFile {
                 "cactus", "cactus_flower", "bamboo", "bamboo_sapling", "brown_mushroom", "red_mushroom", "cocoa",
                 "sweet_berry_bush", "torchflower_crop", "pitcher_crop", "kelp", "kelp_plant", "chorus_flower",
                 "chorus_plant", "cave_vines", "cave_vines_plant", "brown_mushroom_block", "red_mushroom_block",
-                "mushroom_stem"}) {
+                "mushroom_stem", "hay_block", "dried_kelp_block"}) {
             Material material = Material.matchMaterial(name);
             if (material != null) {                // a block this server version does not have is skipped
                 out.add(material);
@@ -350,7 +351,12 @@ public final class GardenConfig extends YamlFile {
         if (section != null) {
             String currency = section.getString("currency", "coins");
             if (!section.contains("amount")) {
-                return new Cost(currency, 0);
+                // a section written at all was meant to price something: a misspelt "amount" must not be free
+                if (log != null) {
+                    log.warning(where + " has no 'amount'; it cannot be bought until this is fixed. Write "
+                            + "'amount: 0' for free.");
+                }
+                return UNAVAILABLE;
             }
             Object raw = section.get("amount");
             Double amount = raw instanceof Number number ? Double.valueOf(number.doubleValue()) : amount(String.valueOf(raw));
@@ -390,7 +396,7 @@ public final class GardenConfig extends YamlFile {
             return null;
         }
         String cleaned = raw.trim().replace(",", "").replace("_", "");
-        if (cleaned.isEmpty() || !cleaned.matches("[+-]?(\\d+\\.?\\d*|\\.\\d+)")) {
+        if (cleaned.isEmpty() || !cleaned.matches("[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?")) {
             return null;
         }
         try {

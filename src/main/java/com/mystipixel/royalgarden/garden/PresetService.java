@@ -136,6 +136,11 @@ public final class PresetService {
             return false;
         }
 
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(entry.cost())) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
+
         long now = System.currentTimeMillis();
         Armed pending = armed.get(player.getUniqueId());
         boolean confirmed = pending != null && pending.px() == px && pending.pz() == pz
@@ -149,10 +154,6 @@ public final class PresetService {
         armed.remove(player.getUniqueId());
 
         Cost cost = entry.cost();
-        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
-            messages.send(player, "not-for-sale");
-            return false;
-        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "presets-cannot-afford", "%preset%", name, "%cost%", display(cost));
             return false;

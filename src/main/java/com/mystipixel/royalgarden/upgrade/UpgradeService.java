@@ -96,6 +96,7 @@ public final class UpgradeService implements Listener {
 
     public String display(Cost cost) {
         return cost == null ? messages.raw("upgrade-maxed")
+                : com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
                 : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
@@ -116,6 +117,10 @@ public final class UpgradeService implements Listener {
             return false;
         }
         String[] before = placeholders(owner, crop);
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "upgrade-cannot-afford", before);
             return false;

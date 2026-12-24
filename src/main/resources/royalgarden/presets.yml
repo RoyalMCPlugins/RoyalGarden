@@ -46,8 +46,8 @@ presets:
     display-name: "&6Wheat Fields"
     icon: wheat
     lore:
-      - "&7Ten watered stripes of wheat, a covered"
-      - "&7water channel down each one to walk along."
+      - "&7Ten watered stripes ready for wheat, a"
+      - "&7covered water channel down each to walk along."
       - "&7A cross path through the middle."
     cost: 0 coins
     selectable: true
@@ -55,8 +55,8 @@ presets:
     display-name: "&6Carrot Fields"
     icon: carrot
     lore:
-      - "&7Ten watered stripes of carrots, a covered"
-      - "&7water channel down each one to walk along."
+      - "&7Ten watered stripes ready for carrots, a"
+      - "&7covered water channel down each to walk along."
       - "&7A cross path through the middle."
     cost: 0 coins
     selectable: true
@@ -64,8 +64,8 @@ presets:
     display-name: "&6Potato Fields"
     icon: potato
     lore:
-      - "&7Ten watered stripes of potatoes, a covered"
-      - "&7water channel down each one to walk along."
+      - "&7Ten watered stripes ready for potatoes, a"
+      - "&7covered water channel down each to walk along."
       - "&7A cross path through the middle."
     cost: 0 coins
     selectable: true
@@ -73,7 +73,7 @@ presets:
     display-name: "&aSugar Cane"
     icon: sugar_cane
     lore:
-      - "&7Cane on sand in bands where every plant"
+      - "&7Sand in bands where every cane you plant"
       - "&7touches water, with paths between bands."
     cost: 0 coins
     selectable: true
@@ -81,7 +81,7 @@ presets:
     display-name: "&cNether Wart"
     icon: nether_wart
     lore:
-      - "&7Soul sand rows, a path beside every"
+      - "&7Soul sand rows for wart, a path beside every"
       - "&7eight, nothing to water."
     cost: 0 coins
     selectable: true
@@ -89,7 +89,7 @@ presets:
     display-name: "&5Mushrooms"
     icon: red_mushroom
     lore:
-      - "&7Red and brown mushrooms on mycelium,"
+      - "&7Mycelium for red and brown mushrooms,"
       - "&7which grows them in any light."
     cost: 0 coins
     selectable: true
@@ -97,7 +97,7 @@ presets:
     display-name: "&2Melons"
     icon: melon_slice
     lore:
-      - "&7A snake of two-wide walkways. Stems grow"
+      - "&7A snake of two-wide walkways. Stems planted"
       - "&7against a fence over water, and the melons"
       - "&7can only grow into the walkway. Walk it,"
       - "&7chop as you go, and turn at the end."
@@ -107,7 +107,7 @@ presets:
     display-name: "&6Pumpkins"
     icon: pumpkin
     lore:
-      - "&7A snake of two-wide walkways. Stems grow"
+      - "&7A snake of two-wide walkways. Stems planted"
       - "&7against a fence over water, and the pumpkins"
       - "&7can only grow into the walkway. Walk it,"
       - "&7chop as you go, and turn at the end."

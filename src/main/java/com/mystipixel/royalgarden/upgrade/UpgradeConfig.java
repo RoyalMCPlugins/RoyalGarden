@@ -20,8 +20,20 @@ public final class UpgradeConfig extends YamlFile {
     private static final List<String> DEFAULT_COSTS = List.of("5 copper", "10 copper", "20 copper",
             "50 copper", "100 copper", "250 copper", "500 copper", "1000 copper", "2000 copper");
 
+    // costs per crop, parsed once per reload: libreforge refreshes ask for them constantly, and each parse of
+    // a bad entry would log its warning again
+    private java.util.Map<String, List<Cost>> parsedCosts = new java.util.concurrent.ConcurrentHashMap<>();
+
     public UpgradeConfig(File dataFolder, Logger logger) {
         super(dataFolder, "upgrades.yml", logger, false);
+    }
+
+    @Override
+    public void reload() {
+        super.reload();
+        if (parsedCosts != null) {           // null while the superclass constructor runs the first read
+            parsedCosts.clear();
+        }
     }
 
     public boolean enabled() {
@@ -39,14 +51,19 @@ public final class UpgradeConfig extends YamlFile {
 
     /** {@code costs()[0]} buys level 1; the length is the top level. */
     public List<Cost> costs(String crop) {
+        return parsedCosts.computeIfAbsent(crop.toLowerCase(Locale.ROOT), this::parseCosts);
+    }
+
+    private List<Cost> parseCosts(String crop) {
         ConfigurationSection own = crop(crop);
         List<String> raw = own != null && own.isList("costs") ? own.getStringList("costs")
                 : yaml().isList("costs") ? yaml().getStringList("costs") : DEFAULT_COSTS;
         List<Cost> out = new ArrayList<>(raw.size());
         for (int i = 0; i < raw.size(); i++) {
-            out.add(GardenConfig.parseCost(raw.get(i), "upgrades.yml costs[" + i + "]", logger));
+            out.add(GardenConfig.parseCost(raw.get(i), "upgrades.yml " + (own != null && own.isList("costs")
+                    ? "crops." + crop + "." : "") + "costs[" + i + "]", logger));
         }
-        return out;
+        return List.copyOf(out);
     }
 
     public int maxLevel(String crop) {

@@ -106,7 +106,8 @@ public final class PestConfig extends YamlFile {
     }
 
     public long cooldownMillis() {
-        return Math.max(0, Durations.parseMillis(yaml().getString("spawning.cooldown", "1m")));
+        return Math.max(0, Durations.parseMillis(yaml().getString("spawning.cooldown", "1m"), 60_000L,
+                "pests.yml spawning.cooldown", logger));
     }
 
     public int maxPerPlot() {

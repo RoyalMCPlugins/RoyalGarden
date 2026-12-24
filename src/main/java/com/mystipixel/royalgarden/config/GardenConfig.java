@@ -132,9 +132,52 @@ public final class GardenConfig extends YamlFile {
         return yaml().getBoolean("presets.reset-crop-age", true);
     }
 
+    /**
+     * Every block a preset could hand out as a harvest: crops and stems (even at age 0 most drop their seed or
+     * the crop itself), cane, cactus, bamboo, mushrooms, berries and the fruit blocks. Unless {@code
+     * presets.paste-crops} is on, a preset pastes none of them: it lays out the farm (farmland, water, sand,
+     * mycelium, soul sand) and the player plants it.
+     */
+    public static Set<Material> crops() {
+        return CropSet.ALL;
+    }
+
+    // a holder, so reading costs (tests included) does not touch the Material registry
+    private static final class CropSet {
+        static final Set<Material> ALL = cropMaterials();
+    }
+
+    private static Set<Material> cropMaterials() {
+        Set<Material> out = java.util.EnumSet.noneOf(Material.class);
+        for (String name : new String[]{"wheat", "carrots", "potatoes", "beetroots", "nether_wart", "melon_stem",
+                "attached_melon_stem", "pumpkin_stem", "attached_pumpkin_stem", "melon", "pumpkin", "sugar_cane",
+                "cactus", "cactus_flower", "bamboo", "bamboo_sapling", "brown_mushroom", "red_mushroom", "cocoa",
+                "sweet_berry_bush", "torchflower_crop", "pitcher_crop", "kelp", "kelp_plant", "chorus_flower",
+                "chorus_plant", "cave_vines", "cave_vines_plant", "brown_mushroom_block", "red_mushroom_block",
+                "mushroom_stem"}) {
+            Material material = Material.matchMaterial(name);
+            if (material != null) {                // a block this server version does not have is skipped
+                out.add(material);
+            }
+        }
+        return java.util.Collections.unmodifiableSet(out);
+    }
+
+    /** Whether presets paste their crops ({@code presets.paste-crops}); off by default, see {@link #crops()}. */
+    public boolean pasteCrops() {
+        return yaml().getBoolean("presets.paste-crops", false);
+    }
+
     /** Pasted as air, so a preset can never hand out a harvest. */
     public Set<Material> neverPaste() {
-        return materials("presets.never-paste");
+        Set<Material> listed = materials("presets.never-paste");
+        if (pasteCrops()) {
+            return listed;
+        }
+        Set<Material> out = java.util.EnumSet.noneOf(Material.class);
+        out.addAll(listed);
+        out.addAll(crops());
+        return out;
     }
 
     public boolean playerPresetsEnabled() {
@@ -143,12 +186,14 @@ public final class GardenConfig extends YamlFile {
 
     /** Unless the preset sets its own. */
     public long presetCooldownMillis() {
-        return Durations.parseMillis(yaml().getString("presets.players.cooldown", "1h"));
+        return Durations.parseMillis(yaml().getString("presets.players.cooldown", "1h"), 3_600_000L,
+                "config.yml presets.players.cooldown", logger);
     }
 
     /** How long a first click stays armed, waiting for the confirming second click. */
     public long confirmMillis() {
-        return Durations.parseMillis(yaml().getString("presets.players.confirm-window", "10s"));
+        return Durations.parseMillis(yaml().getString("presets.players.confirm-window", "10s"), 10_000L,
+                "config.yml presets.players.confirm-window", logger);
     }
 
     public Difficulty difficulty() {
@@ -272,6 +317,18 @@ public final class GardenConfig extends YamlFile {
     }
 
     /**
+     * The cost of something whose price could not be read. It is never free and names no currency, so the
+     * host's currency service refuses it even where a caller forgets to check {@link #isUnavailable}: a typo
+     * in a price must make the thing impossible to buy, never free.
+     */
+    public static final Cost UNAVAILABLE = new Cost("\u0000unreadable", Double.MAX_VALUE);
+
+    /** Whether {@code cost} is {@link #UNAVAILABLE}: its price could not be read, so it cannot be bought. */
+    public static boolean isUnavailable(Cost cost) {
+        return cost != null && cost.currency().equals(UNAVAILABLE.currency());
+    }
+
+    /**
      * Reads a cost the two ways RoyalSkyblock's upgrades accept one, so the host's currencies work here:
      *
      * <pre>
@@ -280,17 +337,30 @@ public final class GardenConfig extends YamlFile {
      *                             amount: 5000
      * </pre>
      *
-     * <p>{@code 0}, or nothing at all, is free.
+     * <p>{@code 0}, or nothing at all, is free. Commas and underscores in the number are allowed
+     * ({@code 5,000 coins}). Anything else that cannot be read, a negative amount included, is logged and
+     * gives {@link #UNAVAILABLE}.
      */
     public static Cost parseCost(ConfigurationSection parent, String key, Logger log) {
         if (parent == null) {
             return new Cost("", 0);
         }
+        String where = (parent.getCurrentPath() == null || parent.getCurrentPath().isEmpty() ? "" : parent.getCurrentPath() + ".") + key;
         ConfigurationSection section = parent.getConfigurationSection(key);
         if (section != null) {
-            return new Cost(section.getString("currency", "coins"), section.getDouble("amount", 0));
+            String currency = section.getString("currency", "coins");
+            if (!section.contains("amount")) {
+                return new Cost(currency, 0);
+            }
+            Object raw = section.get("amount");
+            Double amount = raw instanceof Number number ? Double.valueOf(number.doubleValue()) : amount(String.valueOf(raw));
+            return checked(amount, currency, where + ".amount", String.valueOf(raw), log);
         }
-        return parseCost(parent.getString(key), parent.getCurrentPath() + "." + key, log);
+        Object raw = parent.get(key);
+        if (raw instanceof Number number) {
+            return checked(number.doubleValue(), "coins", where, String.valueOf(raw), log);
+        }
+        return parseCost(raw == null ? null : String.valueOf(raw), where, log);
     }
 
     /** The compact {@code "5000 coins"} form. {@code where} names the setting in warnings. */
@@ -299,16 +369,34 @@ public final class GardenConfig extends YamlFile {
             return new Cost("", 0);
         }
         String[] parts = compact.trim().split("\\s+", 2);
-        double amount;
-        try {
-            amount = Double.parseDouble(parts[0]);
-        } catch (NumberFormatException notANumber) {
+        String currency = parts.length > 1 ? parts[1].trim() : "coins";
+        return checked(amount(parts[0]), currency, where, compact, log);
+    }
+
+    private static Cost checked(Double amount, String currency, String where, String written, Logger log) {
+        if (amount == null || amount.isNaN() || amount.isInfinite() || amount < 0) {
             if (log != null) {
-                log.warning(where + ": '" + compact + "' is not a cost; expected e.g. '5000 coins'. "
-                        + "Treating it as free.");
+                log.warning(where + ": '" + written + "' is not a cost; expected e.g. '5000 coins'. It cannot be "
+                        + "bought until this is fixed.");
             }
-            return new Cost("", 0);
+            return UNAVAILABLE;
         }
-        return new Cost(parts.length > 1 ? parts[1].trim() : "coins", amount);
+        return new Cost(currency == null || currency.isBlank() ? "coins" : currency, amount);
+    }
+
+    // 5000, 5,000, 5_000 and 1.5 are numbers; null for anything else
+    private static Double amount(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String cleaned = raw.trim().replace(",", "").replace("_", "");
+        if (cleaned.isEmpty() || !cleaned.matches("[+-]?(\\d+\\.?\\d*|\\.\\d+)")) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(cleaned);
+        } catch (NumberFormatException notANumber) {
+            return null;
+        }
     }
 }

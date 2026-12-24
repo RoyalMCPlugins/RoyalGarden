@@ -84,7 +84,8 @@ public final class PresetService {
     }
 
     public String display(Cost cost) {
-        return cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
+        return com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
     /**
@@ -148,6 +149,10 @@ public final class PresetService {
         armed.remove(player.getUniqueId());
 
         Cost cost = entry.cost();
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "presets-cannot-afford", "%preset%", name, "%cost%", display(cost));
             return false;

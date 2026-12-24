@@ -337,11 +337,13 @@ public final class VisitorConfig extends YamlFile {
 
     /** While the player is online. */
     public long intervalMillis() {
-        return Math.max(1_000L, Durations.parseMillis(yaml().getString("arrivals.interval", "15m")));
+        return Math.max(1_000L, Durations.parseMillis(yaml().getString("arrivals.interval", "15m"), 900_000L,
+                "visitors.yml arrivals.interval", logger));
     }
 
     public long firstArrivalMillis() {
-        return Math.max(0L, Durations.parseMillis(yaml().getString("arrivals.first-arrival", "1m")));
+        return Math.max(0L, Durations.parseMillis(yaml().getString("arrivals.first-arrival", "1m"), 60_000L,
+                "visitors.yml arrivals.first-arrival", logger));
     }
 
     /** In ticks. */

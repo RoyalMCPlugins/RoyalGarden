@@ -93,7 +93,8 @@ public final class UnlockService {
             Cost base = GardenConfig.parseCost(fallback, "cost", logger);
             double scaling = fallback == null ? 1.0 : fallback.getDouble("cost-scaling", 1.0);
             double amount = base.amount() * Math.pow(scaling, Math.max(0, purchase - 1));
-            cost = new Cost(base.currency(), Math.round(amount * 100.0) / 100.0);
+            cost = GardenConfig.isUnavailable(base) || !Double.isFinite(amount) ? GardenConfig.UNAVAILABLE
+                    : new Cost(base.currency(), Math.round(amount * 100.0) / 100.0);
         }
 
         ConfigurationSection levelFrom = firstWith("garden-level", byPlot, byCount, fallback);
@@ -146,7 +147,8 @@ public final class UnlockService {
     }
 
     public String display(Cost cost) {
-        return cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
+        return com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
     /**
@@ -229,6 +231,10 @@ public final class UnlockService {
         }
 
         Cost cost = terms.cost();
+        if (GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "unlock-cannot-afford", "%plot%", plot, "%cost%", display(cost));
             return false;

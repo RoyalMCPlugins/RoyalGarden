@@ -235,7 +235,7 @@ public final class PresetLibrary {
                 icon == null || !icon.isItem() ? Material.WHEAT : icon,
                 section.getStringList("lore"),
                 GardenConfig.parseCost(section, "cost", logger),
-                cooldown == null ? -1L : Durations.parseMillis(cooldown),
+                cooldown == null ? -1L : Durations.parseMillis(cooldown, -1L, "presets.yml presets." + id + ".cooldown", logger),
                 section.getString("permission", ""),
                 section.getBoolean("selectable", true),
                 Math.max(0, section.getInt("garden-level", 0)));

@@ -50,6 +50,37 @@ public final class Durations {
         return total + (digits ? number * 1_000L : 0);
     }
 
+    // settings already warned about, so a getter read on every tick logs a typo once, not every time
+    private static final java.util.Set<String> WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * As {@link #parseMillis(String)}, but a value that cannot be read, such as {@code 1.5h}, is logged once and
+     * gives {@code fallback} rather than 0: a typo must not take a cooldown or a wait away. Blank also gives
+     * {@code fallback}. Only a written zero ({@code 0}, {@code 0s}) gives 0.
+     */
+    public static long parseMillis(String raw, long fallback, String where, java.util.logging.Logger log) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        if (isValid(raw)) {
+            return parseMillis(raw);
+        }
+        if (log != null && WARNED.add(where + "=" + raw)) {
+            log.warning(where + ": '" + raw + "' is not a duration; expected e.g. 1h, 4h30m, 45s or 0. Using "
+                    + (fallback < 0 ? "the default" : format(fallback)) + " until it is fixed.");
+        }
+        return fallback;
+    }
+
+    /** Whether {@code raw} is a duration this class reads: digits and d/h/m/s units, a bare number for seconds. */
+    public static boolean isValid(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        return s.matches(".*\\d.*") && s.matches("(\\d+ *[dhms] *)*(\\d+ *)?");
+    }
+
     /** Never more than two units: 1h 5m, 30s. */
     public static String format(long millis) {
         long seconds = Math.max(0, (millis + 999) / 1000);

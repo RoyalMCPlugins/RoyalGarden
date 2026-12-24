@@ -34,7 +34,19 @@ class DurationsTest {
         assertEquals(5000.0, cost.amount());
         assertEquals("gems", GardenConfig.parseCost("50 gems", "test", null).currency());
         assertEquals("coins", GardenConfig.parseCost("75", "test", null).currency());
-        assertTrue(GardenConfig.parseCost("lots", "test", null).isFree());
+        assertTrue(GardenConfig.isUnavailable(GardenConfig.parseCost("lots", "test", null)));
         assertTrue(GardenConfig.parseCost("", "test", null).isFree());
+    }
+
+    @Test
+    void aTypoKeepsTheFallbackInsteadOfBecomingZero() {
+        assertEquals(3_600_000L, Durations.parseMillis("1.5h", 3_600_000L, "test", null));
+        assertEquals(3_600_000L, Durations.parseMillis("an hour", 3_600_000L, "test", null));
+        assertEquals(3_600_000L, Durations.parseMillis("", 3_600_000L, "test", null));
+        assertEquals(0L, Durations.parseMillis("0", 3_600_000L, "test", null));
+        assertEquals(0L, Durations.parseMillis("0s", 3_600_000L, "test", null));
+        assertEquals(5_400_000L, Durations.parseMillis("1h 30m", 3_600_000L, "test", null));
+        assertEquals(3_630_000L, Durations.parseMillis("1h30", 3_600_000L, "test", null));
+        assertEquals(-1L, Durations.parseMillis("soon", -1L, "test", null));
     }
 }

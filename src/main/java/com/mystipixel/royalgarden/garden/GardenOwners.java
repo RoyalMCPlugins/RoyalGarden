@@ -416,6 +416,12 @@ public final class GardenOwners implements Listener {
         }
     }
 
+    /** Whether the host is still reading the player's profiles, so {@link #heldBy} has no names yet. */
+    public static boolean listing(UUID player) {
+        HostProfiles profiles = instance == null ? null : instance.host.get();
+        return profiles != null && profiles.peekProfiles(player) == null;
+    }
+
     /** For admins: the player's profiles, oldest first, then Gardens on profiles the host did not list. */
     public static List<Held> heldBy(UUID player) {
         GardenOwners owners = instance;

@@ -225,6 +225,7 @@ no-permission: "&cYou cannot do that."
 admin-help: "&7/garden&8: &7go to your Garden. &7/garden milestones&8: &7your Crop Milestones. &7/garden visitors&8: &7your visitors. &7/garden upgrades&8: &7crop upgrades. &7/garden composter&8: &7your Composter. &7/garden pests&8: &7your pests. Admin: &fcapture <name>, apply <name>, flat, bedrock, default [name], delete <name>, presets, reload, reset <player> [world], unlock|lock|clear <player> <plot>, farmhouse [set|unset <spot>], visit <player>, info <player>, profiles <player>, move <player> <from profile> <to profile>, milestones <player>, milestone <player> <crop> <amount>|reset, level <player>, xp <player> give|take|set <amount>, visitor <player> add [visitor]|clear|stats|reset-stats, upgrade <player> <crop> <level>|reset, composter <player> give-matter|give-fuel <amount>|collect|reset, pests <player> spawn [pest] [plot]|clear|stats|reset-stats"
 # Wherever an admin command takes <player>, <player>:<profile> means that profile's Garden.
 # %player% %profile%
+admin-profiles-loading: "&7%player%'s profiles are still being read. Try again in a moment."
 admin-no-profile: "&c%player% has no profile '%profile%'. See /garden profiles %player%."
 admin-profiles-header: "&a%player%'s Gardens:"
 # %profile% %profile_id% %gamemode% %current% %unlocked% %level%

@@ -5,6 +5,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -23,6 +24,7 @@ import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEntityEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerPickupArrowEvent;
@@ -179,8 +181,18 @@ public final class VisitorProtection implements Listener {
         if (damager instanceof Player player) {
             return player;
         }
+        if (damager instanceof AreaEffectCloud cloud && cloud.getSource() instanceof Player thrower) {
+            return thrower;
+        }
         return damager instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter
                 ? shooter : null;
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onHook(PlayerFishEvent event) {
+        if (event.getCaught() != null && !(event.getCaught() instanceof Player)) {
+            refuse(event.getPlayer(), event.getCaught().getWorld(), event, true);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

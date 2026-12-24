@@ -285,6 +285,7 @@ public final class RoyalGardenExtension extends Extension {
             });
             // a changed farmhouse rebuilds loaded Gardens now, not on next load
             step(failed, "farmhouses", gardens::refreshFarmhouses);
+            step(failed, "visiting", visits::recheckAll);
         } finally {
             restartTimers();
         }
@@ -556,6 +557,7 @@ public final class RoyalGardenExtension extends Extension {
                 copperPayer::payCopper, visitorConfig::copperCurrency);
         pests.setCrops(milestoneConfig::crop);
         pests.setCurrency(currency);
+        pests.setMayEarnElsewhere(player -> !VisitorBazaar.blocked(player));
         visitorProtection.setMayFight(entity -> !pestConfig.ownerOnly() && pests != null && pests.typeOf(entity) != null);
         pests.onChange(PestHolders::refreshGarden);
         milestoneListener.onHarvest(pests::harvested);
@@ -568,7 +570,7 @@ public final class RoyalGardenExtension extends Extension {
         schedulePests();
 
         this.visits = new GardenVisits(config, messages, gardens, () -> evacuationPoint(host));
-        followOwners(host, data, presetService);
+        followOwners(host, data, presetService, levels, milestones);
         openGardens();
 
         VisitorPlaceholders visitorPlaceholders = new VisitorPlaceholders(visitors);
@@ -640,12 +642,16 @@ public final class RoyalGardenExtension extends Extension {
     }
 
     // Everything kept per Garden is loaded as its player arrives on it and let go as they leave.
-    private void followOwners(RoyalSkyblockPlugin host, File data, PresetService presetService) {
+    private void followOwners(RoyalSkyblockPlugin host, File data, PresetService presetService,
+                              GardenLevels levels, MilestoneService milestones) {
         owners.onArrive((player, garden) -> {
             // a chest boat or minecart of the Garden just left opens from the saddle
             if (GardenWorlds.isGarden(player.getWorld()) && !GardenOwners.owns(player, player.getWorld())) {
                 player.leaveVehicle();
             }
+            levels.arrived(garden);
+            milestones.arrived(garden);
+            visits.check(player);
             visitors.welcome(garden);
             pests.arrived(garden);
             presetService.settle(player, garden);
@@ -658,7 +664,8 @@ public final class RoyalGardenExtension extends Extension {
             composter.left(garden);
             pests.left(garden);
             clearing.left(garden);
-            visits.sendAway(garden, true);
+            visits.recheck(garden);
+            visits.left(player);
         });
         // an id is recorded for every profile someone plays, so ask whether anything was done with it
         YamlWriter files = writer;

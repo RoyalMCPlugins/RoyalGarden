@@ -2,6 +2,9 @@ package com.mystipixel.royalgarden.config;
 
 import com.mystipixel.royalgarden.garden.YamlWriter;
 import com.mystipixel.royalgarden.level.LevelConfig;
+import com.mystipixel.royalgarden.milestone.MilestoneConfig;
+import com.mystipixel.royalgarden.milestone.MilestoneCrop;
+import com.mystipixel.royalgarden.milestone.MilestoneService;
 import com.mystipixel.royalgarden.milestone.MilestoneStore;
 import com.mystipixel.royalgarden.upgrade.UpgradeConfig;
 import org.junit.jupiter.api.Test;
@@ -51,7 +54,7 @@ class BrokenFileTest {
     }
 
     @Test
-    void theHighestTierPaidIsRememberedAndACorrectionForgetsIt() {
+    void theHighestTierPaidIsRemembered() {
         UUID garden = UUID.randomUUID();
         YamlWriter writer = new YamlWriter(LOGGER);
         MilestoneStore store = new MilestoneStore(data.toFile(), LOGGER, writer);
@@ -65,8 +68,28 @@ class BrokenFileTest {
         store = new MilestoneStore(data.toFile(), LOGGER, writer);
         assertEquals(4, store.paidTier(garden, "wheat", 0));
         assertEquals(500, store.total(garden, "wheat"));
-        store.set(garden, "wheat", 10);
-        assertEquals(1, store.paidTier(garden, "wheat", 1));
+        writer.close();
+    }
+
+    @Test
+    void aCorrectionNeverMakesPaidTiersPayAgainUnlessItTakesThemAway() throws IOException {
+        Files.writeString(data.resolve("milestones.yml"),
+                "crops:\n  nether wart:\n    blocks: [nether_wart]\n    tiers: {amounts: [100, 200, 300]}\n");
+        MilestoneConfig config = new MilestoneConfig(data.toFile(), LOGGER);
+        MilestoneCrop crop = config.crop("nether wart");
+        YamlWriter writer = new YamlWriter(LOGGER);
+        MilestoneStore store = new MilestoneStore(data.toFile(), LOGGER, writer);
+        MilestoneService service = new MilestoneService(config, store, null);
+        UUID garden = UUID.randomUUID();
+        store.add(garden, crop.id(), 250);
+        service.arrived(garden);
+        assertEquals(2, store.paidTier(garden, crop.id(), 0));
+
+        store.setPaidTier(garden, crop.id(), 3);              // paid under easier tiers
+        service.correct(garden, crop, 240);
+        assertEquals(3, store.paidTier(garden, crop.id(), 0));
+        service.correct(garden, crop, 150);
+        assertEquals(1, store.paidTier(garden, crop.id(), 0));
         writer.close();
     }
 }

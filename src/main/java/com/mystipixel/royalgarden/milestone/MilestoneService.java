@@ -81,6 +81,29 @@ public final class MilestoneService {
         }
     }
 
+    /** Sets a crop's total and pays nothing. Taking tiers away lets them be earned again. */
+    public void correct(UUID garden, MilestoneCrop crop, long amount) {
+        int before = crop.tierOf(store.total(garden, crop.id()));
+        int paid = store.paidTier(garden, crop.id(), before);
+        store.set(garden, crop.id(), amount);
+        int after = crop.tierOf(store.total(garden, crop.id()));
+        store.setPaidTier(garden, crop.id(), after < before ? after : Math.max(paid, after));
+        store.save(garden);
+    }
+
+    /** Notes the tiers a Garden from before they were recorded has been paid, as its player arrives. */
+    public void arrived(UUID garden) {
+        if (!config.enabled()) {
+            return;
+        }
+        for (MilestoneCrop crop : config.crops()) {
+            long total = store.total(garden, crop.id());
+            if (total > 0) {
+                store.setPaidTier(garden, crop.id(), store.paidTier(garden, crop.id(), crop.tierOf(total)));
+            }
+        }
+    }
+
     public void forget(UUID player) {
         lastActionBar.remove(player);
     }

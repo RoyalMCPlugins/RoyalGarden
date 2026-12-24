@@ -434,7 +434,7 @@ public final class GardenConfig extends YamlFile {
             return null;
         }
         String cleaned = raw.trim().replace(",", "").replace("_", "");
-        double times = cleaned.isEmpty() ? 1 : switch (Character.toLowerCase(cleaned.charAt(cleaned.length() - 1))) {
+        long times = cleaned.isEmpty() ? 1 : switch (Character.toLowerCase(cleaned.charAt(cleaned.length() - 1))) {
             case 'k' -> 1_000;
             case 'm' -> 1_000_000;
             case 'b' -> 1_000_000_000;
@@ -447,7 +447,8 @@ public final class GardenConfig extends YamlFile {
             return null;
         }
         try {
-            return Double.parseDouble(cleaned) * times;
+            // not a double times 1000: 4.1m would come out as 4099999.9999999995
+            return new java.math.BigDecimal(cleaned).multiply(java.math.BigDecimal.valueOf(times)).doubleValue();
         } catch (NumberFormatException notANumber) {
             return null;
         }

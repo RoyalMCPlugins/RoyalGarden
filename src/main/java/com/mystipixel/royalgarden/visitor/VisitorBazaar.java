@@ -79,7 +79,7 @@ public final class VisitorBazaar {
     }
 
     // The host's own answer. A host up to 2026.52.0 has none, so there an Ironman profile is refused.
-    private static boolean blocked(Player player) {
+    public static boolean blocked(Player player) {
         try {
             return RoyalSkyblockApi.featureBlocked(player.getUniqueId(), "bazaar");
         } catch (LinkageError olderHost) {

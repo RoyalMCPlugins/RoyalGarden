@@ -71,10 +71,12 @@ public final class GardenLevels {
             return;
         }
         if (!config.isUsable()) {
-            if (state.levelPaid() > 0) {               // counted now; the levels are paid once the file is fixed
-                state.setXp(state.xp() + amount);
-                gardens.saveLater(state);
+            // counted now; the levels are paid once the file is fixed
+            if (state.levelPaid() == 0 && state.xp() == 0) {
+                state.setLevelPaid(1);
             }
+            state.setXp(state.xp() + amount);
+            gardens.saveLater(state);
             return;
         }
         int paid = state.levelPaid() > 0 ? state.levelPaid() : config.levelOf(state.xp());
@@ -103,9 +105,29 @@ public final class GardenLevels {
         if (state.readOnly()) {
             return;
         }
+        int before = config.levelOf(state.xp());
         state.setXp(xp);
-        state.setLevelPaid(config.isUsable() ? config.levelOf(state.xp()) : 0);
+        if (config.isUsable()) {
+            int after = config.levelOf(state.xp());
+            // taking levels away lets them be earned again; otherwise what was paid stays paid
+            state.setLevelPaid(after < before ? after : Math.max(state.levelPaid(), after));
+        }
         gardens.save(state);
+    }
+
+    /**
+     * Notes what a Garden from before levels were recorded has been paid, as its player arrives, so a curve
+     * changed later is measured against it.
+     */
+    public void arrived(UUID owner) {
+        if (!config.isUsable() || !config.enabled()) {
+            return;
+        }
+        GardenState state = gardens.state(owner);
+        if (state.levelPaid() == 0 && state.xp() > 0 && !state.readOnly()) {
+            state.setLevelPaid(config.levelOf(state.xp()));
+            gardens.saveLater(state);
+        }
     }
 
     private void reach(UUID owner, int level) {
@@ -144,7 +166,9 @@ public final class GardenLevels {
             for (String line : lines) {
                 online.sendMessage(Text.color(Messages.fill(line, placeholders)));
             }
-            GardenTriggers.levelUp(online, owner, level);
+            if (online.equals(GardenOwners.onlineOwner(owner))) {      // not while on another profile
+                GardenTriggers.levelUp(online, owner, level);
+            }
         }
     }
 

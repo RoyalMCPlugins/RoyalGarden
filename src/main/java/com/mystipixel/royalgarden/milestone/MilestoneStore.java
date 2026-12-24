@@ -86,13 +86,9 @@ public final class MilestoneStore {
         }
     }
 
-    /** A correction: the tiers up to the new total count as paid, those above it do not. */
+    /** A correction. What was paid is up to the caller: see {@link MilestoneService#correct}. */
     public void set(UUID player, String crop, long amount) {
         totals(player).put(crop, Math.max(0, amount));
-        Map<String, Integer> tiers = paid.get(player);
-        if (tiers != null) {
-            tiers.remove(crop);
-        }
         dirty.add(player);
     }
 

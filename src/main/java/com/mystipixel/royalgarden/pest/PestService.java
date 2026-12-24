@@ -85,6 +85,7 @@ public final class PestService implements Listener {
     private CopperSink copper = (player, amount) -> { };
     private java.util.function.Supplier<String> currency = () -> "copper";
     private CurrencyService money;
+    private java.util.function.Predicate<Player> mayEarnElsewhere = player -> true;
     private Consumer<UUID> changed = owner -> { };
     private java.util.function.Function<String, MilestoneCrop> crops = id -> null;
     private java.util.function.DoubleSupplier rateMultiplier = () -> 1.0;
@@ -205,6 +206,11 @@ public final class PestService implements Listener {
         String key() {
             return name().toLowerCase(Locale.ROOT);
         }
+    }
+
+    /** Whether a player may be paid for a pest in somebody else's Garden; not on an Ironman profile. */
+    public void setMayEarnElsewhere(java.util.function.Predicate<Player> allowed) {
+        this.mayEarnElsewhere = allowed;
     }
 
     public void setCurrency(CurrencyService money) {
@@ -600,6 +606,9 @@ public final class PestService implements Listener {
         changed.accept(owner);
         Player killer = entity.getKiller();
         if (killer == null || !config.enabled() || (config.ownerOnly() && !owner.equals(GardenOwners.of(killer)))) {
+            return;
+        }
+        if (!owner.equals(GardenOwners.of(killer)) && !mayEarnElsewhere.test(killer)) {
             return;
         }
         int plot = record != null ? record.plot() : plotOf(entity);

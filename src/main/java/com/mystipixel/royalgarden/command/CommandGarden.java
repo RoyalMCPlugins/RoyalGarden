@@ -1100,8 +1100,7 @@ public final class CommandGarden extends PluginCommand {
             messages.send(sender, "admin-milestone-usage");
             return;
         }
-        milestones.store().set(target.garden(), crop.id(), amount);
-        milestones.store().save(target.garden());
+        milestones.correct(target.garden(), crop, amount);
         messages.send(sender, "admin-milestone-set", "%player%", who, "%crop_name%", crop.displayName(),
                 "%total%", String.format("%,d", Math.max(0, amount)),
                 "%tier%", String.valueOf(crop.tierOf(Math.max(0, amount))));

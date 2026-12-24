@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.command.CommandGarden;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import org.bukkit.Bukkit;
@@ -7,7 +8,9 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -45,6 +48,8 @@ public final class GardenVisits {
     private final Messages messages;
     private final GardenWorlds worlds;
     private final Supplier<Location> elsewhere;
+    // visitor -> the Garden /garden visit took them to
+    private final Map<UUID, UUID> guests = new HashMap<>();
 
     public GardenVisits(GardenConfig config, Messages messages, GardenWorlds worlds, Supplier<Location> elsewhere) {
         this.config = config;
@@ -103,7 +108,7 @@ public final class GardenVisits {
         state.setAccess(wanted.key());
         worlds.saveLater(state);
         messages.send(owner, "visiting-access-set", "%access%", name(wanted));
-        sendAway(garden, false);
+        recheck(garden);
     }
 
     /** {@code /garden visit <player>}: the Garden of the profile that player is on now. */
@@ -139,8 +144,13 @@ public final class GardenVisits {
             if (!visitor.isOnline() || !garden.equals(GardenOwners.of(owner)) || !allowed(visitor, owner, garden)) {
                 return;
             }
+            guests.put(visitor.getUniqueId(), garden);
             visitor.teleportAsync(GardenBuilder.spawn(world)).thenAccept(moved -> {
-                if (moved) {
+                if (!moved) {
+                    guests.remove(visitor.getUniqueId(), garden);
+                    return;
+                }
+                if (check(visitor)) {                  // it may have closed on the way
                     messages.send(visitor, "visiting-welcome", "%player%", owner.getName());
                     messages.send(owner, "visiting-arrived", "%player%", visitor.getName());
                 }
@@ -155,14 +165,14 @@ public final class GardenVisits {
         }
         int most = config.maxVisitors();
         World world = Bukkit.getWorld(GardenWorlds.worldName(garden));
-        if (most > 0 && world != null && !visitor.getWorld().equals(world) && guests(world, garden) >= most) {
+        if (most > 0 && world != null && !visitor.getWorld().equals(world) && count(world, garden) >= most) {
             messages.send(visitor, "visiting-full", "%player%", owner.getName());
             return false;
         }
         return true;
     }
 
-    private static int guests(World world, UUID garden) {
+    private static int count(World world, UUID garden) {
         int count = 0;
         for (Player player : world.getPlayers()) {
             if (!garden.equals(GardenOwners.of(player))) {
@@ -172,25 +182,47 @@ public final class GardenVisits {
         return count;
     }
 
+    /** Looks at everyone in this Garden again: it was closed, or its owner left. */
+    public void recheck(UUID garden) {
+        World world = Bukkit.getWorld(GardenWorlds.worldName(garden));
+        if (world != null) {
+            world.getPlayers().forEach(this::check);
+        }
+    }
+
+    /** After the config was reloaded. */
+    public void recheckAll() {
+        Bukkit.getOnlinePlayers().forEach(this::check);
+    }
+
     /**
-     * Sends visitors who may no longer be there away; all of them if {@code everyone}. Staff stay, and so do
-     * players who came some other way while visiting is off.
+     * Sends a player away from a Garden they may not be in, and returns whether they may stay. Staff may, and
+     * while visiting is off so may anyone who did not come with {@code /garden visit}.
      */
-    public void sendAway(UUID garden, boolean everyone) {
-        World world = enabled() ? Bukkit.getWorld(GardenWorlds.worldName(garden)) : null;
-        if (world == null) {
-            return;
+    public boolean check(Player guest) {
+        UUID garden = GardenWorlds.ownerOf(guest.getWorld());
+        boolean came = garden != null && garden.equals(guests.get(guest.getUniqueId()));
+        if (!came) {
+            guests.remove(guest.getUniqueId());
         }
-        UUID player = GardenOwners.playerOf(garden);
-        for (Player guest : world.getPlayers()) {
-            // its own player is already being moved by the profile switch
-            if (guest.getUniqueId().equals(player) || garden.equals(GardenOwners.of(guest))
-                    || guest.hasPermission(GardenProtection.BYPASS) || !everyone && admits(garden, guest)) {
-                continue;
-            }
-            guest.leaveVehicle();
-            guest.teleportAsync(elsewhere.get());
-            messages.send(guest, "visiting-closed", "%player%", GardenOwners.nameOf(garden));
+        if (garden == null || garden.equals(GardenOwners.of(guest))
+                // its own player on another profile is already being moved by the switch
+                || guest.getUniqueId().equals(GardenOwners.playerOf(garden))
+                || guest.hasPermission(GardenProtection.BYPASS) || guest.hasPermission(CommandGarden.ADMIN)
+                || !enabled() && !came) {
+            return true;
         }
+        if (enabled() && GardenOwners.onlineOwner(garden) != null && admits(garden, guest)) {
+            return true;
+        }
+        guests.remove(guest.getUniqueId());
+        guest.leaveVehicle();
+        guest.teleportAsync(elsewhere.get());
+        messages.send(guest, "visiting-closed", "%player%", GardenOwners.nameOf(garden));
+        return false;
+    }
+
+    public void left(UUID player) {
+        guests.remove(player);
     }
 }

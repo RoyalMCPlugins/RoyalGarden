@@ -2,11 +2,11 @@ package com.mystipixel.royalgarden.upgrade;
 
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.MilestoneConfig;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
@@ -34,12 +34,12 @@ public final class UpgradeService {
     private final UpgradeStore store;
     private final MilestoneConfig crops;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private XpSink xp = (owner, amount) -> { };
     private java.util.function.Consumer<Player> changed = player -> { };
 
     public UpgradeService(UpgradeConfig config, UpgradeStore store, MilestoneConfig crops, Messages messages,
-                          CurrencyService currency) {
+                          Purchases currency) {
         this.config = config;
         this.store = store;
         this.crops = crops;
@@ -125,14 +125,14 @@ public final class UpgradeService {
             messages.send(player, "upgrade-cannot-afford", before);
             return false;
         }
-        if (!currency.charge(player, cost)) {
+        if (!currency.charge(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id())) {
             messages.send(player, "payment-failed");
             return false;
         }
         int reached = level(owner, crop) + 1;
         if (!store.set(owner, crop.id(), reached)) {
             // readOnly was checked above, so this is the save failing (logged); the level is unchanged
-            currency.refund(player, cost);
+            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id());
             messages.send(player, "save-failed-refunded");
             return false;
         }

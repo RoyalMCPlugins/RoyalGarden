@@ -4,7 +4,6 @@ import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
@@ -31,14 +30,14 @@ public final class PresetService {
 
     private final GardenConfig config;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private final GardenWorlds worlds;
     private final Logger logger;
     private final Map<UUID, Armed> armed = new HashMap<>();
     private java.util.function.ToIntFunction<UUID> levels;
     private ClearingService clearing;
 
-    public PresetService(GardenConfig config, Messages messages, CurrencyService currency, GardenWorlds worlds,
+    public PresetService(GardenConfig config, Messages messages, Purchases currency, GardenWorlds worlds,
                          Logger logger) {
         this.config = config;
         this.messages = messages;
@@ -167,12 +166,12 @@ public final class PresetService {
             messages.send(player, "presets-cannot-afford", "%preset%", name, "%cost%", display(cost));
             return false;
         }
-        if (!currency.charge(player, cost)) {
+        if (!currency.charge(player, cost, Purchases.Kind.PRESET, entry.id())) {
             messages.send(player, "payment-failed");
             return false;
         }
         if (!worlds.rebuild(world, px, pz, entry.id(), true, cost)) {
-            currency.refund(player, cost);
+            currency.refund(player, cost, Purchases.Kind.PRESET, entry.id());
             messages.send(player, "presets-failed", "%preset%", name);
             return false;
         }
@@ -219,7 +218,8 @@ public final class PresetService {
             return;
         }
         for (GardenState.Owed owed : pay) {
-            currency.refund(player, owed.cost());
+            // the Garden's file keeps what was paid, not for which preset
+            currency.refund(player, owed.cost(), Purchases.Kind.PRESET, null);
             messages.send(player, "presets-refunded", "%cost%", currency.format(owed.cost()));
         }
     }

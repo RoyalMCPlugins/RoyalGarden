@@ -7,10 +7,10 @@ import com.mystipixel.royalgarden.composter.ComposterMath.Status;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalgarden.visitor.VisitorService;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.items.TestableItem;
 import org.bukkit.Bukkit;
@@ -45,11 +45,11 @@ public final class ComposterService {
     private final ComposterConfig config;
     private final ComposterStore store;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private final Logger logger;
     private XpSink xp = (owner, amount) -> { };
 
-    public ComposterService(ComposterConfig config, ComposterStore store, Messages messages, CurrencyService currency,
+    public ComposterService(ComposterConfig config, ComposterStore store, Messages messages, Purchases currency,
                             Logger logger) {
         this.config = config;
         this.store = store;
@@ -365,7 +365,7 @@ public final class ComposterService {
             messages.send(player, "composter-upgrade-cannot-afford", before);
             return false;
         }
-        if (!currency.charge(player, cost)) {
+        if (!currency.charge(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key())) {
             messages.send(player, "payment-failed");
             return false;
         }
@@ -374,7 +374,7 @@ public final class ComposterService {
         data.setLevel(upgrade.key(), reached);
         if (!store.save(owner)) {
             data.setLevel(upgrade.key(), was);
-            currency.refund(player, cost);
+            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key());
             messages.send(player, "payment-refunded");
             return false;
         }

@@ -6,7 +6,6 @@ import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.config.Placeholders;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -29,7 +28,7 @@ import java.util.logging.Logger;
  *       plot already bought.</li>
  * </ol>
  *
- * <p>Costs go through the host's {@link CurrencyService}, so every host currency works here.
+ * <p>Costs go through {@link Purchases}, so every host currency works here.
  */
 public final class UnlockService {
 
@@ -55,7 +54,7 @@ public final class UnlockService {
 
     private final GardenConfig config;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private final GardenWorlds worlds;
     private final Logger logger;
     private Levels levels;
@@ -69,7 +68,7 @@ public final class UnlockService {
 
     private final Map<UUID, Armed> armed = new java.util.HashMap<>();
 
-    public UnlockService(GardenConfig config, Messages messages, CurrencyService currency,
+    public UnlockService(GardenConfig config, Messages messages, Purchases currency,
                          GardenWorlds worlds, Logger logger) {
         this.config = config;
         this.messages = messages;
@@ -278,13 +277,13 @@ public final class UnlockService {
                 return false;
             }
         }
-        if (!currency.charge(player, cost)) {
+        if (!currency.charge(player, cost, Purchases.Kind.PLOT, plot)) {
             messages.send(player, "payment-failed");
             return false;
         }
         if (!worlds.unlock(garden, px, pz)) {
             // every rule was checked above, so this is the save failing (logged); the plot stays locked
-            currency.refund(player, cost);
+            currency.refund(player, cost, Purchases.Kind.PLOT, plot);
             messages.send(player, "save-failed-refunded");
             return false;
         }

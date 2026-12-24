@@ -476,6 +476,8 @@ every kind of pest and how many you have killed. `/garden reset` clears a Garden
 **Sprays and traps** (`spray:` and `trap:` in `pests.yml`, both off until enabled) are bought per plot on the
 Pests page: right-click to spray, which keeps pests off the plot for `lasts`; shift-right-click to set a trap,
 which catches the next `catches` pests for `reward-percent` of their Copper and Garden XP.
+A `pests.yml` from 2026.50.2 or earlier has neither section, and your file is never rewritten: copy both from
+the shipped `pests.yml`, `cost` included. Without a `cost` they show as not for sale.
 
 Placeholders: `%royalgarden_pests_alive%`, `_infested` (plots), `_killed`,
 `%royalgarden_pests_<pest>_killed%` and `%royalgarden_pests_plot_<plot>%` (pests on that plot of the

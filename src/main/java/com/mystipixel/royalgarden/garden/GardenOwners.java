@@ -75,6 +75,9 @@ public final class GardenOwners implements Listener {
     private final Set<UUID> pending = ConcurrentHashMap.newKeySet();
     // player -> the Garden they were last on, for admin commands about players who are offline
     private final Map<UUID, UUID> last = new ConcurrentHashMap<>();
+    // Garden id -> why it is being deleted; on file, so a delete cut short is finished on the next start
+    private final Map<UUID, String> deleting = new ConcurrentHashMap<>();
+    private final Set<UUID> deletingNow = ConcurrentHashMap.newKeySet();
     private final Set<UUID> resolving = ConcurrentHashMap.newKeySet();
 
     private final List<BiConsumer<Player, UUID>> arrivals = new CopyOnWriteArrayList<>();
@@ -131,12 +134,26 @@ public final class GardenOwners implements Listener {
                 UUID profile = uuid(gardens.getString(id + ".profile"));
                 if (garden != null && player != null && profile != null) {
                     Key key = new Key(player, profile);
+                    if (yaml.contains("deleting." + id)) {
+                        owners.put(garden, key);       // nobody's any more, but its files are still there
+                        continue;
+                    }
                     if (ids.containsKey(key)) {
                         logger.warning(FILE + " gives " + player + " two Gardens on profile " + profile + ": "
                                 + ids.get(key) + " is used and " + garden + " is ignored.");
                         continue;
                     }
                     record(garden, key);
+                }
+            }
+        }
+        ConfigurationSection going = yaml.getConfigurationSection("deleting");
+        if (going != null) {
+            for (String raw : going.getKeys(false)) {
+                UUID garden = uuid(raw);
+                Key key = garden == null ? null : owners.get(garden);
+                if (key != null) {
+                    deleting.put(garden, going.getString(raw, ""));
                 }
             }
         }
@@ -189,6 +206,7 @@ public final class GardenOwners implements Listener {
             ids.remove(key, garden);
         }
         last.values().removeIf(garden::equals);
+        deleting.remove(garden);
     }
 
     public void setHost(Supplier<HostProfiles> host) {
@@ -239,6 +257,7 @@ public final class GardenOwners implements Listener {
             return;
         }
         open = true;
+        retryDeletes();
         for (Player online : Bukkit.getOnlinePlayers()) {
             HostProfiles profiles = host.get();
             UUID profile = profiles == null ? null : profiles.activeProfile(online.getUniqueId());
@@ -251,6 +270,9 @@ public final class GardenOwners implements Listener {
     /** After a host reload, which cancels every task of the host's, ours included. */
     public void resume() {
         resolving.clear();
+        if (open) {
+            retryDeletes();
+        }
         if (saveQueued) {
             saveQueued = false;
             saveNow();
@@ -372,7 +394,7 @@ public final class GardenOwners implements Listener {
             return out;
         }
         for (Map.Entry<UUID, Key> entry : owners.owners.entrySet()) {
-            if (entry.getValue().player().equals(player)) {
+            if (entry.getValue().player().equals(player) && !owners.deleting.containsKey(entry.getKey())) {
                 out.add(entry.getKey());
             }
         }
@@ -582,17 +604,35 @@ public final class GardenOwners implements Listener {
             saveLater();
             return;
         }
+        // from here it is nobody's: the same player on the same profile again starts a new one
+        ids.remove(key, garden);
+        last.values().removeIf(garden::equals);
+        deleting.put(garden, why);
+        saveNow();
+        runDelete(garden, why);
+    }
+
+    private void retryDeletes() {
+        for (Map.Entry<UUID, String> entry : Map.copyOf(deleting).entrySet()) {
+            runDelete(entry.getKey(), entry.getValue());
+        }
+    }
+
+    private void runDelete(UUID garden, String why) {
+        if (!deletingNow.add(garden)) {
+            return;
+        }
+        UUID player = playerOf(garden);
         deletion.apply(garden, why).whenComplete((ignored, error) -> {
+            deletingNow.remove(garden);
             Runnable finish = () -> {
                 if (error != null) {
                     logger.log(Level.WARNING, "Could not delete Garden " + garden + " of " + player + " (" + why
-                            + "); it is kept", error);
+                            + "); it is tried again on the next start or reload", error);
                     return;
                 }
-                if (key.equals(owners.get(garden))) {
-                    forget(garden);
-                    saveLater();
-                }
+                forget(garden);
+                saveNow();
                 logger.info("Deleted Garden " + garden + " of " + player + ": " + why + ".");
             };
             if (Bukkit.isPrimaryThread()) {
@@ -710,8 +750,9 @@ public final class GardenOwners implements Listener {
 
     // ---- persistence ----
 
-    private boolean saveQueued;
+    private volatile boolean saveQueued;
 
+    // off the main thread: the file has a line for everyone who ever played
     private void saveLater() {
         if (saveQueued || !plugin.isEnabled()) {
             if (!plugin.isEnabled()) {
@@ -720,10 +761,10 @@ public final class GardenOwners implements Listener {
             return;
         }
         saveQueued = true;
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, () -> {
             saveQueued = false;
             saveNow();
-        }, 20L);
+        }, 100L);
     }
 
     /** Written atomically. Synchronized so a shutdown write and a queued one cannot interleave. */
@@ -742,6 +783,9 @@ public final class GardenOwners implements Listener {
             waiting.add(player.toString());
         }
         yaml.set("pending", waiting);
+        for (Map.Entry<UUID, String> entry : new java.util.TreeMap<>(deleting).entrySet()) {
+            yaml.set("deleting." + entry.getKey(), entry.getValue());
+        }
         for (Map.Entry<UUID, UUID> entry : new java.util.TreeMap<>(last).entrySet()) {
             yaml.set("last." + entry.getKey(), entry.getValue().toString());
         }

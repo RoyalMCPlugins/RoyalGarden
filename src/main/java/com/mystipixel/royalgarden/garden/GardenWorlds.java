@@ -1,6 +1,7 @@
 package com.mystipixel.royalgarden.garden;
 
 import com.mystipixel.royalgarden.config.GardenConfig;
+import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalskyblock.world.IslandWorldRules;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
 import org.bukkit.Bukkit;
@@ -57,6 +58,18 @@ public final class GardenWorlds {
     // owners whose state a placeholder asked for off the main thread, waiting for the main thread to read it
     private final java.util.Set<UUID> loadingForPeek = ConcurrentHashMap.newKeySet();
 
+    private Consumer<UUID> onForget = owner -> { };
+    private Consumer<UUID> onOwed = owner -> { };
+
+    // work waiting for the main thread; a host reload cancels tasks, and one lost here would hang its future
+    private final java.util.Queue<Runnable> forMain = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    // file and world-store work, on a thread of our own for the same reason
+    private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "RoyalGarden-Archive");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     // Run on every Garden once it is prepared; this is how Sam gets to the desk.
     private Consumer<World> onPrepared = world -> { };
 
@@ -69,6 +82,31 @@ public final class GardenWorlds {
         this.presets = presets;
         this.queue = queue;
         this.logger = logger;
+        queue.setSaver(this::saveWorld);
+    }
+
+    /** Saves a loaded Garden's world, after any save still running, where opens and resets can wait for it. */
+    public void saveWorld(String name) {
+        track(name, idle(name).thenCompose(ignored -> worlds.saveIsland(name)).whenComplete((ignored, error) -> {
+            if (error != null) {
+                logger.warning("Could not save Garden '" + name + "': " + error.getMessage());
+            }
+        }));
+    }
+
+    /** Whether anything was ever saved or built for this Garden; unlike {@link #hasGarden}, not just looked at. */
+    public boolean isInUse(UUID owner) {
+        return store.isSaved(owner) || isLoaded(owner);
+    }
+
+    /** Told a Garden's id once its world has unloaded and its owner is not on it, so caches can let go of it. */
+    public void onForget(Consumer<UUID> action) {
+        this.onForget = action == null ? owner -> { } : action;
+    }
+
+    /** Told a player's Garden id when they are owed for a rebuild that failed. */
+    public void onOwed(Consumer<UUID> action) {
+        this.onOwed = action == null ? owner -> { } : action;
     }
 
     public PresetLibrary presets() {
@@ -185,6 +223,9 @@ public final class GardenWorlds {
     public void forget(UUID owner) {
         if (!isLoaded(owner) && !opening.containsKey(owner)) {
             store.unload(owner);
+            if (GardenOwners.onlineOwner(owner) == null) {
+                onForget.accept(owner);
+            }
         }
     }
 
@@ -249,11 +290,10 @@ public final class GardenWorlds {
     }
 
     /**
-     * As {@link #rebuild(World, int, int, String, boolean)}, and runs {@code onFailed} on the main thread if
-     * the build then fails, so a paid rebuild can be refunded. Not run when the build is cut short by an
-     * unload: that one stays pending and finishes on the next load.
+     * As {@link #rebuild(World, int, int, String, boolean)}, recording what was paid for it: if the build fails,
+     * or can never be resumed after an unload or restart, that is owed back (see {@link GardenState#owed}).
      */
-    public boolean rebuild(World world, int px, int pz, String id, boolean paced, Runnable onFailed) {
+    public boolean rebuild(World world, int px, int pz, String id, boolean paced, Cost paid) {
         if (queue.isBuilding(world.getName(), px, pz)) {
             // A second paste over a plot already being written would interleave rows with the first.
             return false;
@@ -273,6 +313,9 @@ public final class GardenWorlds {
         if (owner != null) {
             GardenState state = store.get(owner);
             state.setPending(px, pz, label);
+            if (paid != null) {
+                state.setPaid(px, pz, paid);
+            }
             store.save(state);
         }
         logger.info("Garden '" + world.getName() + "': applying '" + label + "' to plot "
@@ -281,25 +324,22 @@ public final class GardenWorlds {
                 true, GardenBuilder.ceiling(config.maxTemplateHeight()),
                 paced ? config.pasteTicksPerRow() : 0L,
                 outcome -> {
-                    if (outcome == BuildQueue.Outcome.FAILED && onFailed != null) {
-                        try {
-                            onFailed.run();
-                        } catch (RuntimeException refundFailed) {
-                            logger.log(java.util.logging.Level.SEVERE, "Could not undo the charge for a failed "
-                                    + "rebuild of plot " + GardenLayout.plotName(px, pz) + " in '"
-                                    + world.getName() + "'", refundFailed);
-                        }
-                    }
-                    if (owner == null || outcome == BuildQueue.Outcome.UNLOADED) {
-                        return;                      // stays pending; resumed on the next load
+                    if (owner == null || outcome == BuildQueue.Outcome.UNLOADED
+                            || outcome == BuildQueue.Outcome.CANCELLED) {
+                        return;                      // stays pending; resumed on the next load, unless reset
                     }
                     GardenState now = store.get(owner);
                     now.setPending(px, pz, null);
+                    boolean owes = outcome == BuildQueue.Outcome.FAILED && now.owePaid(px, pz);
                     if (outcome == BuildQueue.Outcome.DONE) {
+                        now.setPaid(px, pz, null);
                         now.setPresetOn(px, pz, label);
                         now.forgetDebris(px, pz);   // a rebuild clears everything above the ground
                     }
                     store.save(now);
+                    if (owes) {
+                        onOwed.accept(owner);
+                    }
                 }));
         return true;
     }
@@ -448,6 +488,11 @@ public final class GardenWorlds {
                 GardenBuilder.clearLegacyWalls(world);
             }
             state.setLegacyWallsCleared(true);
+            store.save(state);
+        }
+
+        if (state != null && !state.readOnly() && state.hasDebris() && state.debrisTypes().isEmpty()) {
+            rememberDebris(state);                    // grown before the types were recorded
             store.save(state);
         }
 
@@ -615,6 +660,12 @@ public final class GardenWorlds {
         overgrow(world);
     }
 
+    private void rememberDebris(GardenState state) {
+        for (org.bukkit.Material material : config.clearing().materials()) {
+            state.debrisTypes().add(material.name());
+        }
+    }
+
     // Grows debris on every locked plot that has none yet. Never on bought plots. Writes only into air, so
     // it can queue behind the job generating the same plot's ground.
     private void overgrow(World world) {
@@ -641,6 +692,7 @@ public final class GardenWorlds {
                     }
                     GardenState now = store.get(owner);
                     now.setOvergrowth(plotX, plotZ, plan.present());
+                    rememberDebris(now);
                     store.save(now);
                 }));
                 queued++;
@@ -665,7 +717,11 @@ public final class GardenWorlds {
                 logger.warning("Garden '" + world.getName() + "': could not resume '" + entry.getValue()
                         + "' on plot " + GardenLayout.plotName(plot[0], plot[1]) + "; leaving it as it is.");
                 state.setPending(plot[0], plot[1], null);
+                boolean owes = state.owePaid(plot[0], plot[1]);
                 store.save(state);
+                if (owes) {
+                    onOwed.accept(state.owner());
+                }
             }
         }
     }
@@ -675,12 +731,18 @@ public final class GardenWorlds {
      * queued builds are dropped and the world is deleted, so the next {@code /garden} builds a new one.
      */
     public CompletableFuture<Void> reset(UUID owner, boolean wipeWorld, Location evacuateTo) {
+        String name = worldName(owner);
+        if (wipeWorld) {
+            queue.cancel(name);                        // fails an open that is still building the centre plot
+            CompletableFuture<World> inFlight = opening.get(owner);
+            if (inFlight != null) {
+                return afterOpen(inFlight, () -> reset(owner, true, evacuateTo));
+            }
+        }
         store.reset(owner);
         if (!wipeWorld) {
             return CompletableFuture.completedFuture(null);
         }
-        String name = worldName(owner);
-        queue.cancel(name);
         World world = Bukkit.getWorld(name);
         if (world != null) {
             for (Player player : world.getPlayers()) {
@@ -688,11 +750,20 @@ public final class GardenWorlds {
             }
         }
         // a save still landing after the delete would bring the old world back
-        return idle(name)
+        CompletableFuture<Void> work = idle(name)
                 .thenCompose(ignored -> worlds.isLoaded(name)
                         ? worlds.unloadIsland(name, false)
                         : CompletableFuture.completedFuture(null))
                 .thenCompose(ignored -> worlds.deleteIsland(name));
+        track(name, work);
+        return work;
+    }
+
+    // Runs next on the main thread once an open has finished, however it went.
+    private CompletableFuture<Void> afterOpen(CompletableFuture<World> open, Supplier<CompletableFuture<Void>> next) {
+        return open.handle((world, error) -> null)
+                .thenCompose(ignored -> onMain(() -> null))
+                .thenCompose(ignored -> next.get());
     }
 
     /**
@@ -705,9 +776,7 @@ public final class GardenWorlds {
         CompletableFuture<World> inFlight = opening.get(owner);
         if (inFlight != null) {
             // an admin is on the way in: let the open finish, then take it down
-            return inFlight.handle((world, error) -> null)
-                    .thenCompose(ignored -> onMain(() -> null))
-                    .thenCompose(ignored -> delete(owner, evacuateTo, archive));
+            return afterOpen(inFlight, () -> delete(owner, evacuateTo, archive));
         }
         queue.cancel(name);
         World world = Bukkit.getWorld(name);
@@ -742,7 +811,7 @@ public final class GardenWorlds {
     /** Runs {@code action} off the main thread. */
     public CompletableFuture<Void> async(IoAction action) {
         CompletableFuture<Void> done = new CompletableFuture<>();
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        io.execute(() -> {
             try {
                 action.run();
                 done.complete(null);
@@ -779,8 +848,27 @@ public final class GardenWorlds {
         if (Bukkit.isPrimaryThread()) {
             task.run();
         } else {
-            Bukkit.getScheduler().runTask(plugin, task);
+            forMain.add(task);
+            if (plugin.isEnabled()) {
+                Bukkit.getScheduler().runTask(plugin, this::drainMain);
+            }
         }
         return future;
+    }
+
+    private void drainMain() {
+        for (Runnable task = forMain.poll(); task != null; task = forMain.poll()) {
+            task.run();
+        }
+    }
+
+    /** After a host reload, which cancels every task of the host's, ours included. Main thread. */
+    public void resume() {
+        drainMain();
+    }
+
+    /** Lets file work under way finish on its own thread; nothing new is taken. */
+    public void shutdown() {
+        io.shutdown();
     }
 }

@@ -1078,6 +1078,9 @@ public final class CommandGarden extends PluginCommand {
                 messages.send(player, "garden-open-failed");
                 return;
             }
+            if (!garden.equals(GardenOwners.of(player))) {
+                return;                                // left, or switched to another profile, while it opened
+            }
             // open() completes on the main thread with the world prepared (Sam included), so the player can be
             // moved straight in.
             player.teleportAsync(GardenBuilder.spawn(world)).thenAccept(moved -> {

@@ -17,6 +17,7 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -264,10 +265,17 @@ public final class GardenMenu {
             player.teleportAsync(standingSpot(here, px, pz));
             return;
         }
-        worlds.open(GardenOwners.of(player)).whenComplete((world, error) -> {
+        UUID garden = GardenOwners.ofOrTell(player);
+        if (garden == null) {
+            return;
+        }
+        worlds.open(garden).whenComplete((world, error) -> {
             if (error != null || world == null) {
                 messages.send(player, "garden-open-failed");
                 return;
+            }
+            if (!garden.equals(GardenOwners.of(player))) {
+                return;                                // left, or switched to another profile, while it opened
             }
             player.teleportAsync(standingSpot(world, px, pz));
         });

@@ -25,6 +25,7 @@ import com.mystipixel.royalgarden.garden.PresetLibrary;
 import com.mystipixel.royalgarden.garden.PresetService;
 import com.mystipixel.royalgarden.garden.Sam;
 import com.mystipixel.royalgarden.garden.UnlockService;
+import com.mystipixel.royalgarden.garden.VisitorProtection;
 import com.mystipixel.royalgarden.garden.YamlWriter;
 import com.mystipixel.royalgarden.hooks.BazaarHook;
 import com.mystipixel.royalgarden.hooks.RoyalGardenExpansion;
@@ -99,6 +100,7 @@ public final class RoyalGardenExtension extends Extension {
     private GardenMenu menu;
     private Sam sam;
     private GardenProtection protection;
+    private VisitorProtection visitorProtection;
     private ClearingService clearing;
     private PluginCommand gardenCommand;
     private PluginCommand deskCommand;
@@ -303,6 +305,9 @@ public final class RoyalGardenExtension extends Extension {
         if (queue != null) {
             queue.resume();
         }
+        if (gardens != null) {
+            gardens.resume();
+        }
         if (owners != null) {
             owners.setDeleteWithProfile(config.deleteGardenWithProfile());
             owners.resume();
@@ -382,7 +387,7 @@ public final class RoyalGardenExtension extends Extension {
             this.idleReason = "profile-gardens.yml could not be read, see console";
             return;
         }
-        this.queue = new BuildQueue(getPlugin(), config, worlds, getLogger());
+        this.queue = new BuildQueue(getPlugin(), config, getLogger());
         this.gardens = new GardenWorlds(getPlugin(), config, worlds, store, presets, queue, getLogger());
         gardens.setBackendReady(() -> {
             try {
@@ -404,6 +409,8 @@ public final class RoyalGardenExtension extends Extension {
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
         this.sam = new Sam(getPlugin(), config, menu);
         this.protection = new GardenProtection(gardens, config, messages);
+        this.visitorProtection = new VisitorProtection(messages);
+        Bukkit.getPluginManager().registerEvents(visitorProtection, getPlugin());
         gardens.onPrepared(sam::ensureWhenLoaded);
         Bukkit.getPluginManager().registerEvents(sam, getPlugin());
         Bukkit.getPluginManager().registerEvents(protection, getPlugin());
@@ -517,6 +524,7 @@ public final class RoyalGardenExtension extends Extension {
         pests.setPayment(levels::level, (player, amount) -> levels.give(player, amount, "level-source-pest"),
                 copperPayer::payCopper, visitorConfig::copperCurrency);
         pests.setCrops(milestoneConfig::crop);
+        visitorProtection.setMayFight(entity -> !pestConfig.ownerOnly() && pests != null && pests.typeOf(entity) != null);
         pests.onChange(PestHolders::refreshGarden);
         milestoneListener.onHarvest(pests::harvested);
         PestMenu pestMenu = new PestMenu(pests, gardens, messages, menu::open);
@@ -527,7 +535,7 @@ public final class RoyalGardenExtension extends Extension {
         pestHolders.register();
         schedulePests();
 
-        followOwners(host, data);
+        followOwners(host, data, presetService);
         openGardens();
 
         VisitorPlaceholders visitorPlaceholders = new VisitorPlaceholders(visitors);
@@ -594,10 +602,11 @@ public final class RoyalGardenExtension extends Extension {
     }
 
     // Everything kept per Garden is loaded as its player arrives on it and let go as they leave.
-    private void followOwners(RoyalSkyblockPlugin host, File data) {
+    private void followOwners(RoyalSkyblockPlugin host, File data, PresetService presetService) {
         owners.onArrive((player, garden) -> {
             visitors.welcome(garden);
             pests.arrived(garden);
+            presetService.settle(player, garden);
             UpgradeHolders.refresh(player);             // the crop upgrades of the profile they are on now
         });
         owners.onDepart((player, garden) -> {
@@ -609,11 +618,15 @@ public final class RoyalGardenExtension extends Extension {
             clearing.left(garden);
         });
         // an id is recorded for every profile someone plays, so ask whether anything was done with it
-        owners.setInUse(garden -> gardens.hasGarden(garden)
-                || new File(new File(data, "milestones"), garden + ".yml").exists()
-                || new File(new File(data, "upgrades"), garden + ".yml").exists()
-                || !composter.store().peek(garden).untouched());
         YamlWriter files = writer;
+        owners.setInUse(garden -> gardens.isInUse(garden)
+                || files.exists(new File(new File(data, "milestones"), garden + ".yml"))
+                || files.exists(new File(new File(data, "upgrades"), garden + ".yml"))
+                || !composter.store().peek(garden).untouched()
+                || visitors.store().peek(garden).served() > 0
+                || pests.store().peek(garden).kills() > 0);
+        gardens.onForget(this::letGo);
+        gardens.onOwed(garden -> presetService.settle(GardenOwners.onlineOwner(garden), garden));
         GardenArchive copies = archive;
         int days = config.keepDeletedDays();
         owners.onDelete((garden, why) -> {
@@ -915,6 +928,7 @@ public final class RoyalGardenExtension extends Extension {
         }
         if (protection != null) {
             HandlerList.unregisterAll(protection);
+            HandlerList.unregisterAll(visitorProtection);
             protection = null;
         }
         if (clearing != null) {
@@ -951,6 +965,9 @@ public final class RoyalGardenExtension extends Extension {
         plugins.removePermission(CommandGarden.ADMIN);
         this.config = null;
         this.menu = null;
+        if (gardens != null) {
+            gardens.shutdown();
+        }
         this.gardens = null;
         this.islands = null;
         this.worlds = null;

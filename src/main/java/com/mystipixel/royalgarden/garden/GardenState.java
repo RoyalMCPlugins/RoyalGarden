@@ -1,5 +1,7 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalskyblock.currency.Cost;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -28,6 +30,10 @@ public final class GardenState {
     private final Map<Integer, String> pending = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> overgrowth = new ConcurrentHashMap<>();
     private final Map<Integer, int[]> clearing = new ConcurrentHashMap<>();
+    // what a player paid for a rebuild that has not finished, and what is owed for ones that never will
+    private final Map<Integer, Cost> paid = new ConcurrentHashMap<>();
+    private final List<Cost> owed = Collections.synchronizedList(new ArrayList<>());
+    private final Set<String> debrisTypes = ConcurrentHashMap.newKeySet();
     private boolean legacyWallsCleared;
     private int barnVersion = 1;
     private String farmhouse;
@@ -160,6 +166,59 @@ public final class GardenState {
         Map<int[], String> out = new HashMap<>();
         pending.forEach((k, id) -> out.put(unkey(k), id));
         return out;
+    }
+
+    /** What was paid for the rebuild under way on this plot; null or a free cost for nothing. */
+    public void setPaid(int px, int pz, Cost cost) {
+        if (cost == null || cost.isFree()) {
+            paid.remove(key(px, pz));
+        } else {
+            paid.put(key(px, pz), cost);
+        }
+    }
+
+    /**
+     * The rebuild on this plot will never finish: what was paid for it is owed, and the plot may be rebuilt
+     * again at once. Returns whether anything was paid.
+     */
+    public boolean owePaid(int px, int pz) {
+        Cost cost = paid.remove(key(px, pz));
+        if (cost == null) {
+            return false;
+        }
+        owed.add(cost);
+        lastApplied.remove(key(px, pz));
+        return true;
+    }
+
+    public List<Cost> owed() {
+        synchronized (owed) {
+            return List.copyOf(owed);
+        }
+    }
+
+    public void setOwed(List<Cost> costs) {
+        synchronized (owed) {
+            owed.clear();
+            owed.addAll(costs);
+        }
+    }
+
+    Map<Integer, Cost> paidByKey() {
+        return paid;
+    }
+
+    /**
+     * Every block type debris was ever grown from here, so a type taken out of the config later still counts as
+     * debris where it already stands.
+     */
+    public Set<String> debrisTypes() {
+        return debrisTypes;
+    }
+
+    /** Whether any plot has debris on it. */
+    public boolean hasDebris() {
+        return !overgrowth.isEmpty() || !clearing.isEmpty();
     }
 
     /** Whether a locked plot has had its debris generated. */

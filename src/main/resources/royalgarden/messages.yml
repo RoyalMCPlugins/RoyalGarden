@@ -44,8 +44,8 @@ presets-confirm: "&eThis replaces &lEVERYTHING&e on plot &f%plot%&e with &f%pres
 # %preset% %cost%
 presets-cannot-afford: "&f%preset%&c costs &e%cost%&c."
 presets-failed: "&cThat preset could not be read, so nothing was changed. Please tell staff."
-# %preset% %plot%
-presets-build-failed: "&cBuilding &f%preset%&c on plot &f%plot%&c failed, so you have been refunded. Please tell staff."
+# A rebuild failed, or could not be finished after a restart. %cost%
+presets-refunded: "&eA plot rebuild you paid for could not be finished, so you have been refunded %cost%&e. Please tell staff."
 # %preset% %plot%
 presets-applying: "&aBuilding &f%preset%&a on plot &f%plot%&a… &7Stand back, it takes about a minute."
 # %plot% %percent% %required%

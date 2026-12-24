@@ -125,8 +125,7 @@ public final class GardenProtection implements Listener {
         if (!GardenWorlds.isGarden(world) || player.hasPermission(BYPASS)) {
             return null;
         }
-        UUID owner = GardenWorlds.ownerOf(world);
-        if (!owner.equals(GardenOwners.of(player)) && !config.visitorsCanBuild()) {
+        if (!GardenOwners.owns(player, world) && !config.visitorsCanBuild()) {
             return "deny-visitor";
         }
         if (config.protect("floor") && block.getY() <= GardenLayout.floorY()) {

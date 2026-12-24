@@ -186,6 +186,30 @@ class GardenOwnersTest {
     }
 
     @Test
+    void aDeleteThatFailsIsTriedAgainOnTheNextStart() {
+        owners.open();
+        owners.onDelete((garden, why) -> CompletableFuture.failedFuture(new java.io.IOException("disk full")));
+        owners.initialise(List.of(PLAYER));
+        owners.assign(PLAYER, PLAYER, FIRST);
+        used.add(PLAYER);
+        owners.delete(PLAYER, FIRST, "test");
+        assertNotEquals(PLAYER, owners.gardenFor(PLAYER, FIRST), "nobody gets it back meanwhile");
+        owners.deactivate();
+
+        owners = start();
+        assertEquals(List.of(), deleted);
+        assertNotEquals(PLAYER, owners.gardenFor(PLAYER, FIRST));
+        owners.open();
+        assertEquals(List.of(PLAYER), deleted);
+        owners.deactivate();
+
+        deleted.clear();
+        owners = start();
+        owners.open();
+        assertEquals(List.of(), deleted, "done once");
+    }
+
+    @Test
     void anUnreadableIndexRefusesToLoad() throws Exception {
         Files.writeString(new File(folder, "profile-gardens.yml").toPath(), "gardens: [broken\n  - :");
         assertFalse(new GardenOwners(plugin(), folder, Logger.getLogger("test")).load());

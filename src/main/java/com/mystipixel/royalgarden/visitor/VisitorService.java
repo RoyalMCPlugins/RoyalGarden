@@ -189,7 +189,11 @@ public final class VisitorService {
         if (store.readOnly(owner)) {
             return;
         }
-        store.get(owner).clearQueue();
+        VisitorStore.Data data = store.get(owner);
+        if (data.queued() >= maxQueue(owner)) {
+            data.setLastArrival(System.currentTimeMillis());      // the clock was stopped; restart it
+        }
+        data.clearQueue();
         store.save(owner);
         changed.accept(owner);
     }

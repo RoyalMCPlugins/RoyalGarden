@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalskyblock.currency.Cost;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -37,6 +39,37 @@ class GardenStoreSaveTest {
         Files.walk(data.resolve("gardens")).sorted((a, b) -> b.compareTo(a)).forEach(path -> path.toFile().delete());
         assertFalse(store.save(state));
         writer.close();
+    }
+
+    @Test
+    void whatWasPaidForARebuildSurvivesARestartUntilItIsPaidBack() {
+        UUID id = UUID.randomUUID();
+        YamlWriter writer = new YamlWriter(LOGGER);
+        GardenState state = new GardenStore(data.toFile(), LOGGER, writer).get(id);
+        state.setPaid(1, 2, new Cost("coins", 5000));
+        state.setLastApplied(1, 2, 99);
+        state.debrisTypes().add("OAK_LEAVES");
+        assertTrue(new GardenStore(data.toFile(), LOGGER, writer).save(state));
+
+        GardenStore restarted = new GardenStore(data.toFile(), LOGGER, writer);
+        GardenState read = restarted.get(id);
+        assertTrue(read.debrisTypes().contains("OAK_LEAVES"));
+        assertEquals(List.of(), read.owed());
+        assertTrue(read.owePaid(1, 2));
+        assertFalse(read.owePaid(1, 2), "owed once");
+        assertEquals(0, read.lastApplied(1, 2));
+        restarted.save(read);
+
+        assertEquals(List.of(new Cost("coins", 5000)),
+                new GardenStore(data.toFile(), LOGGER, writer).get(id).owed());
+        writer.close();
+    }
+
+    @Test
+    void autosavesAreSpreadOverTheInterval() {
+        assertEquals(1, GardenUnloader.savesPerPass(3, 300_000));
+        assertEquals(2, GardenUnloader.savesPerPass(200, 300_000));
+        assertEquals(5, GardenUnloader.savesPerPass(5, 1_000), "a short interval still gets through them all");
     }
 
     @Test

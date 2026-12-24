@@ -4,12 +4,12 @@ import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
 import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
+import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
 import com.mystipixel.royalgarden.pest.PestStore.Alive;
 import com.mystipixel.royalgarden.visitor.VisitorMath;
@@ -84,7 +84,7 @@ public final class PestService implements Listener {
     private XpSink xp = (player, amount) -> { };
     private CopperSink copper = (player, amount) -> { };
     private java.util.function.Supplier<String> currency = () -> "copper";
-    private CurrencyService money;
+    private Purchases money;
     private java.util.function.Predicate<Player> mayEarnElsewhere = player -> true;
     private Consumer<UUID> changed = owner -> { };
     private java.util.function.Function<String, MilestoneCrop> crops = id -> null;
@@ -213,7 +213,7 @@ public final class PestService implements Listener {
         this.mayEarnElsewhere = allowed;
     }
 
-    public void setCurrency(CurrencyService money) {
+    public void setCurrency(Purchases money) {
         this.money = money;
     }
 
@@ -255,7 +255,7 @@ public final class PestService implements Listener {
             messages.send(player, "pest-tool-cannot-afford", "%cost%", price(tool));
             return false;
         }
-        if (!money.charge(player, cost)) {
+        if (!money.charge(player, cost, Purchases.Kind.PEST_TOOL, tool.key())) {
             messages.send(player, "payment-failed");
             return false;
         }
@@ -267,7 +267,7 @@ public final class PestService implements Listener {
         if (!store.saveNow(owner)) {
             data.setSprayedUntil(plot, tool == Tool.SPRAY ? 0 : data.sprayedUntil(plot));
             data.setTraps(plot, tool == Tool.TRAP ? 0 : data.traps(plot));
-            money.refund(player, cost);
+            money.refund(player, cost, Purchases.Kind.PEST_TOOL, tool.key());
             messages.send(player, "save-failed-refunded");
             return false;
         }

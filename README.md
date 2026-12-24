@@ -158,7 +158,9 @@ reloaded with `/garden reload` (or RoyalSkyblock's own reload):
 | `presets.yml` | which captured presets players may choose, with name, icon, cost, cooldown and permission; and the default preset new Gardens generate from |
 
 Costs use RoyalSkyblock's own `currencies:` (Vault coins, EcoBits gems, any placeholder + command
-currency), written as `5000 coins`. Requirements are PlaceholderAPI placeholders with a minimum.
+currency), written as `5000 coins`. With [EconGuard](https://github.com/RoyalMCPlugins/EconGuard) installed,
+the coins spent on plots, presets, crop and Composter upgrades, sprays and traps show up in its ledger under
+the `garden` source, and so do refunds. It is optional and there is nothing to enable. Requirements are PlaceholderAPI placeholders with a minimum.
 Rewards are console commands and messages.
 
 **Buying plots** resolves each setting from the most specific layer: `unlock.by-plot.<A1…E5>`, then

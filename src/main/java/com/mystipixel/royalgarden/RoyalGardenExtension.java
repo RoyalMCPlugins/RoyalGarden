@@ -26,11 +26,13 @@ import com.mystipixel.royalgarden.garden.GardenStore;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.garden.PresetLibrary;
 import com.mystipixel.royalgarden.garden.PresetService;
+import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.garden.Sam;
 import com.mystipixel.royalgarden.garden.UnlockService;
 import com.mystipixel.royalgarden.garden.VisitorProtection;
 import com.mystipixel.royalgarden.garden.YamlWriter;
 import com.mystipixel.royalgarden.hooks.BazaarHook;
+import com.mystipixel.royalgarden.hooks.EconGuardHook;
 import com.mystipixel.royalgarden.hooks.RoyalGardenExpansion;
 import com.mystipixel.royalgarden.hooks.RoyalMayorsHook;
 import com.mystipixel.royalgarden.level.GardenLevels;
@@ -435,8 +437,9 @@ public final class RoyalGardenExtension extends Extension {
         owners.activate();
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
-        UnlockService unlocks = new UnlockService(config, messages, currency, gardens, getLogger());
-        PresetService presetService = new PresetService(config, messages, currency, gardens, getLogger());
+        Purchases purchases = new Purchases(currency, host::purseBalance, new EconGuardHook(getLogger()));
+        UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
+        PresetService presetService = new PresetService(config, messages, purchases, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
         GardenTriggers.register(getLogger());
         this.sam = new Sam(getPlugin(), config, menu);
@@ -521,7 +524,7 @@ public final class RoyalGardenExtension extends Extension {
         visitorNpcs.syncAll();
         this.upgradeConfig = new UpgradeConfig(data, getLogger());
         this.upgrades = new UpgradeService(upgradeConfig, new UpgradeStore(data, getLogger()), milestoneConfig,
-                messages, currency);
+                messages, purchases);
         upgrades.setXp((owner, amount) -> levels.give(owner, amount, "level-source-upgrade"));
         upgrades.onChange(UpgradeHolders::refresh);
         UpgradeMenu upgradeMenu = new UpgradeMenu(upgrades, messages, menu::open);
@@ -532,7 +535,7 @@ public final class RoyalGardenExtension extends Extension {
         // The Composter runs while its owner is away and catches up when next touched.
         this.composterConfig = new ComposterConfig(data, getLogger(), milestoneConfig);
         this.composter = new ComposterService(composterConfig, new ComposterStore(data, getLogger(), writer), messages,
-                currency, getLogger());
+                purchases, getLogger());
         composter.setXp((owner, amount) -> levels.give(owner, amount, "level-source-composter"));
         ComposterMenu composterMenu = new ComposterMenu(composter, messages, menu::open);
         menu.setComposter(composterMenu::open);
@@ -556,7 +559,7 @@ public final class RoyalGardenExtension extends Extension {
         pests.setPayment(levels::level, (player, amount) -> levels.give(player, amount, "level-source-pest"),
                 copperPayer::payCopper, visitorConfig::copperCurrency);
         pests.setCrops(milestoneConfig::crop);
-        pests.setCurrency(currency);
+        pests.setCurrency(purchases);
         pests.setMayEarnElsewhere(player -> !VisitorBazaar.blocked(player));
         visitorProtection.setMayFight(entity -> !pestConfig.ownerOnly() && pests != null && pests.typeOf(entity) != null);
         pests.onChange(PestHolders::refreshGarden);

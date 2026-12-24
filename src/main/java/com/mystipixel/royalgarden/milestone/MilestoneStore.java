@@ -1,6 +1,7 @@
 package com.mystipixel.royalgarden.milestone;
 
 import com.mystipixel.royalgarden.garden.YamlWriter;
+import com.mystipixel.royalgarden.garden.PeekCache;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -8,8 +9,6 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -26,12 +25,13 @@ public final class MilestoneStore {
     private final File dir;
     private final Logger logger;
     private final YamlWriter writer;
-    private final Map<UUID, Map<String, Long>> totals = new HashMap<>();
+    private final Map<UUID, Map<String, Long>> totals = new ConcurrentHashMap<>();
+    private final PeekCache<Map<String, Long>> peeked = new PeekCache<>();
     // player -> crop -> highest tier paid, so changed tiers pay none twice and skip none
-    private final Map<UUID, Map<String, Integer>> paid = new HashMap<>();
+    private final Map<UUID, Map<String, Integer>> paid = new ConcurrentHashMap<>();
     // concurrent: a failed write marks its player dirty again from the writer thread
     private final Set<UUID> dirty = ConcurrentHashMap.newKeySet();
-    private final Set<UUID> unreadable = new HashSet<>();
+    private final Set<UUID> unreadable = ConcurrentHashMap.newKeySet();
 
     public MilestoneStore(File dataFolder, Logger logger, YamlWriter writer) {
         this.dir = new File(dataFolder, "milestones");
@@ -48,7 +48,16 @@ public final class MilestoneStore {
 
     /** Read from disk the first time. */
     public Map<String, Long> totals(UUID player) {
-        return totals.computeIfAbsent(player, this::read);
+        return totals.computeIfAbsent(player, id -> read(id, true));
+    }
+
+    /**
+     * Read-only view for placeholders: the loaded totals, else a copy read from the file at most 30 seconds ago.
+     * Safe from any thread.
+     */
+    public Map<String, Long> peek(UUID player) {
+        Map<String, Long> loaded = totals.get(player);
+        return loaded != null ? loaded : peeked.get(player, id -> read(id, false));
     }
 
     public long total(UUID player, String crop) {
@@ -71,25 +80,21 @@ public final class MilestoneStore {
 
     public void setPaidTier(UUID player, String crop, int tier) {
         totals(player);
-        Integer before = paid.computeIfAbsent(player, ignored -> new HashMap<>()).put(crop, tier);
+        Integer before = paid.computeIfAbsent(player, ignored -> new ConcurrentHashMap<>()).put(crop, tier);
         if (before == null || before != tier) {
             dirty.add(player);
         }
     }
 
-    /** A correction: the tiers up to the new total count as paid, those above it do not. */
+    /** A correction. What was paid is up to the caller: see {@link MilestoneService#correct}. */
     public void set(UUID player, String crop, long amount) {
         totals(player).put(crop, Math.max(0, amount));
-        Map<String, Integer> tiers = paid.get(player);
-        if (tiers != null) {
-            tiers.remove(crop);
-        }
         dirty.add(player);
     }
 
     /** The file is moved aside, not deleted. */
     public void reset(UUID player) {
-        totals.put(player, new HashMap<>());
+        totals.put(player, new ConcurrentHashMap<>());
         paid.remove(player);
         unreadable.remove(player);
         File file = fileFor(player);
@@ -100,8 +105,9 @@ public final class MilestoneStore {
         dirty.add(player);
     }
 
-    private Map<String, Long> read(UUID player) {
-        Map<String, Long> out = new HashMap<>();
+    // keep: for good, rather than for a look at them
+    private Map<String, Long> read(UUID player, boolean keep) {
+        Map<String, Long> out = new ConcurrentHashMap<>();
         File file = fileFor(player);
         if (!writer.exists(file)) {
             return out;
@@ -110,6 +116,9 @@ public final class MilestoneStore {
         try {
             writer.load(yaml, file);
         } catch (IOException | InvalidConfigurationException broken) {
+            if (!keep) {
+                return out;
+            }
             File aside = new File(dir, player + ".yml.broken-" + System.currentTimeMillis());
             try {
                 Files.copy(file.toPath(), aside.toPath());
@@ -128,8 +137,8 @@ public final class MilestoneStore {
             }
         }
         ConfigurationSection tiers = yaml.getConfigurationSection("tiers-paid");
-        if (tiers != null) {
-            Map<String, Integer> reached = new HashMap<>();
+        if (tiers != null && keep) {
+            Map<String, Integer> reached = new ConcurrentHashMap<>();
             for (String crop : tiers.getKeys(false)) {
                 reached.put(crop, Math.max(0, tiers.getInt(crop)));
             }
@@ -169,6 +178,7 @@ public final class MilestoneStore {
     public void unload(UUID player) {
         save(player);
         totals.remove(player);
+        peeked.forget(player);
         paid.remove(player);
         unreadable.remove(player);
     }

@@ -40,6 +40,9 @@ public final class PestStore {
     public static final class Data {
         private final Map<UUID, Alive> alive = new ConcurrentHashMap<>();
         private final Map<String, Long> killsByType = new ConcurrentHashMap<>();
+        // plot -> when its spray wears off, and plot -> pests its trap can still catch
+        private final Map<Integer, Long> sprayed = new ConcurrentHashMap<>();
+        private final Map<Integer, Integer> traps = new ConcurrentHashMap<>();
         private volatile long kills;
         private volatile long lastSpawn;
         private volatile long clearedAt;
@@ -81,6 +84,36 @@ public final class PestStore {
 
         public int total() {
             return alive.size();
+        }
+
+        public boolean isSprayed(int plot, long now) {
+            return sprayedUntil(plot) > now;
+        }
+
+        /** Epoch milliseconds; 0 if never. */
+        public long sprayedUntil(int plot) {
+            return sprayed.getOrDefault(plot, 0L);
+        }
+
+        public void setSprayedUntil(int plot, long until) {
+            if (until > 0) {
+                sprayed.put(plot, until);
+            } else {
+                sprayed.remove(plot);
+            }
+        }
+
+        /** Pests the trap on this plot can still catch; 0 if there is none. */
+        public int traps(int plot) {
+            return traps.getOrDefault(plot, 0);
+        }
+
+        public void setTraps(int plot, int catches) {
+            if (catches > 0) {
+                traps.put(plot, catches);
+            } else {
+                traps.remove(plot);
+            }
         }
 
         public long kills() {
@@ -196,6 +229,23 @@ public final class PestStore {
         }
         data.lastSpawn = yaml.getLong("last-spawn", 0);
         data.clearedAt = yaml.getLong("cleared-at", 0);
+        for (String tool : new String[]{"sprayed", "traps"}) {
+            ConfigurationSection plots = yaml.getConfigurationSection(tool);
+            if (plots == null) {
+                continue;
+            }
+            for (String name : plots.getKeys(false)) {
+                int[] plot = GardenLayout.parsePlot(name);
+                if (plot == null) {
+                    continue;
+                }
+                if (tool.equals("traps")) {
+                    data.setTraps(pack(plot[0], plot[1]), plots.getInt(name));
+                } else if (plots.getLong(name) > System.currentTimeMillis()) {
+                    data.setSprayedUntil(pack(plot[0], plot[1]), plots.getLong(name));
+                }
+            }
+        }
         ConfigurationSection alive = yaml.getConfigurationSection("alive");
         if (alive != null) {
             for (String key : alive.getKeys(false)) {
@@ -256,6 +306,8 @@ public final class PestStore {
         }
         yaml.set("last-spawn", data.lastSpawn);
         yaml.set("cleared-at", data.clearedAt);
+        data.sprayed.forEach((plot, until) -> yaml.set("sprayed." + plotName(plot), until));
+        data.traps.forEach((plot, catches) -> yaml.set("traps." + plotName(plot), catches));
         for (Map.Entry<UUID, Alive> entry : data.alive.entrySet()) {
             Alive pest = entry.getValue();
             String path = "alive." + entry.getKey();

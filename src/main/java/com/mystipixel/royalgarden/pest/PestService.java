@@ -1,5 +1,10 @@
 package com.mystipixel.royalgarden.pest;
 
+import com.mystipixel.royalgarden.config.Durations;
+import com.mystipixel.royalgarden.config.GardenConfig;
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
+import com.mystipixel.royalskyblock.currency.Cost;
+import com.mystipixel.royalskyblock.currency.CurrencyService;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
 import com.mystipixel.royalgarden.garden.GardenOwners;
@@ -79,6 +84,8 @@ public final class PestService implements Listener {
     private XpSink xp = (player, amount) -> { };
     private CopperSink copper = (player, amount) -> { };
     private java.util.function.Supplier<String> currency = () -> "copper";
+    private CurrencyService money;
+    private java.util.function.Predicate<Player> mayEarnElsewhere = player -> true;
     private Consumer<UUID> changed = owner -> { };
     private java.util.function.Function<String, MilestoneCrop> crops = id -> null;
     private java.util.function.DoubleSupplier rateMultiplier = () -> 1.0;
@@ -157,7 +164,116 @@ public final class PestService implements Listener {
         if (plot < 0) {
             return;
         }
+        if (data.isSprayed(plot, System.currentTimeMillis())
+                && !PestMath.rolls(config.sprayedChance(), random.nextDouble())) {
+            return;
+        }
+        if (data.traps(plot) > 0) {
+            trap(player, owner, data, plot, random);
+            return;
+        }
         spawn(world, null, plot, crop.id(), random);
+    }
+
+    // The pest that would have come is caught instead: part of its reward, and no kill.
+    private void trap(Player player, UUID owner, PestStore.Data data, int plot, RandomGenerator random) {
+        PestType type = VisitorMath.pickWeighted(config.eligible(Math.max(1, level.applyAsInt(owner))),
+                PestType::weight, random.nextDouble());
+        if (type == null) {
+            return;
+        }
+        data.setTraps(plot, data.traps(plot) - 1);
+        data.setLastSpawn(System.currentTimeMillis());
+        if (!store.save(owner)) {
+            return;
+        }
+        double share = config.trapReward() / 100.0;
+        long copperPaid = Math.round(type.copper().roll(random) * share);
+        long xpPaid = Math.round(type.gardenXp() * share);
+        copper.pay(player, copperPaid);
+        if (xpPaid > 0) {
+            xp.give(owner, xpPaid);
+        }
+        messages.send(player, "pest-trapped", append(placeholders(owner, type, plot),
+                "%copper%", String.format("%,d", copperPaid), "%xp%", String.format("%,d", xpPaid),
+                "%left%", String.valueOf(data.traps(plot))));
+    }
+
+    /** What the Pests page sells for a plot. */
+    public enum Tool {
+        SPRAY, TRAP;
+
+        String key() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** Whether a player may be paid for a pest in somebody else's Garden; not on an Ironman profile. */
+    public void setMayEarnElsewhere(java.util.function.Predicate<Player> allowed) {
+        this.mayEarnElsewhere = allowed;
+    }
+
+    public void setCurrency(CurrencyService money) {
+        this.money = money;
+    }
+
+    public String price(Tool tool) {
+        Cost cost = config.toolCost(tool.key());
+        return GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : money.format(cost);
+    }
+
+    /** Tells the player how it went; returns whether they bought it. */
+    public boolean buy(Player player, Tool tool, int plot) {
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null || !config.enabled() || !config.toolEnabled(tool.key())) {
+            return false;
+        }
+        String name = PestStore.plotName(plot);
+        GardenState state = gardens.state(owner);
+        if (store.readOnly(owner) || state.readOnly()) {
+            messages.send(player, "garden-unreadable");
+            return false;
+        }
+        int px = PestStore.px(plot);
+        int pz = PestStore.pz(plot);
+        if (!state.isUnlocked(px, pz) || (GardenLayout.isCentre(px, pz) && !config.farmhouse())) {
+            return false;
+        }
+        PestStore.Data data = store.get(owner);
+        long now = System.currentTimeMillis();
+        if (tool == Tool.SPRAY ? data.isSprayed(plot, now) : data.traps(plot) > 0) {
+            messages.send(player, tool == Tool.SPRAY ? "pest-spray-already" : "pest-trap-already", "%plot%", name);
+            return false;
+        }
+        Cost cost = config.toolCost(tool.key());
+        if (GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
+        if (!money.canAfford(player, cost)) {
+            messages.send(player, "pest-tool-cannot-afford", "%cost%", price(tool));
+            return false;
+        }
+        if (!money.charge(player, cost)) {
+            messages.send(player, "payment-failed");
+            return false;
+        }
+        if (tool == Tool.SPRAY) {
+            data.setSprayedUntil(plot, now + config.sprayMillis());
+        } else {
+            data.setTraps(plot, config.trapCatches());
+        }
+        if (!store.saveNow(owner)) {
+            data.setSprayedUntil(plot, tool == Tool.SPRAY ? 0 : data.sprayedUntil(plot));
+            data.setTraps(plot, tool == Tool.TRAP ? 0 : data.traps(plot));
+            money.refund(player, cost);
+            messages.send(player, "save-failed-refunded");
+            return false;
+        }
+        messages.send(player, tool == Tool.SPRAY ? "pest-spray-bought" : "pest-trap-bought", "%plot%", name, "%cost%", price(tool),
+                "%time%", Durations.format(config.sprayMillis()), "%catches%", String.valueOf(config.trapCatches()));
+        return true;
     }
 
     /** Unlocked, and not the farmhouse unless it is allowed. */
@@ -492,6 +608,9 @@ public final class PestService implements Listener {
         if (killer == null || !config.enabled() || (config.ownerOnly() && !owner.equals(GardenOwners.of(killer)))) {
             return;
         }
+        if (!owner.equals(GardenOwners.of(killer)) && !mayEarnElsewhere.test(killer)) {
+            return;
+        }
         int plot = record != null ? record.plot() : plotOf(entity);
         pay(killer, type, plot);
     }
@@ -548,6 +667,7 @@ public final class PestService implements Listener {
         }
         messages.send(killer, "pest-killed", placeholders);
         sound(killer, config.killSound());
+        GardenTriggers.pestKilled(killer, id, typeId, store.peek(id).kills());
     }
 
     private static void add(ConfigurationSection layer, List<String> commands, List<String> lines) {

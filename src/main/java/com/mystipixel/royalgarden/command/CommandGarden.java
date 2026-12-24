@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.command;
 
+import com.mystipixel.royalgarden.garden.GardenVisits;
 import com.mystipixel.royalgarden.composter.ComposterMenu;
 import com.mystipixel.royalgarden.composter.ComposterService;
 import com.mystipixel.royalgarden.config.Messages;
@@ -80,6 +81,7 @@ public final class CommandGarden extends PluginCommand {
     private PestService pests;
     private PestMenu pestMenu;
     private ClearingService clearing;
+    private GardenVisits visits;
 
     public CommandGarden(EcoPlugin plugin, String name, GardenWorlds worlds, GardenOwners owners,
                          Messages messages,
@@ -115,6 +117,10 @@ public final class CommandGarden extends PluginCommand {
     public void setComposter(ComposterService service, ComposterMenu menu) {
         this.composter = service;
         this.composterMenu = menu;
+    }
+
+    public void setVisits(GardenVisits visits) {
+        this.visits = visits;
     }
 
     public void setClearing(ClearingService clearing) {
@@ -201,6 +207,15 @@ public final class CommandGarden extends PluginCommand {
             }
             return;
         }
+        // Staff visit anyone; everyone else those who allow it.
+        if (args.get(0).equalsIgnoreCase("visit") && visits != null && !player.hasPermission(ADMIN)) {
+            visits.visit(player, args.size() > 1 ? args.get(1) : null);
+            return;
+        }
+        if (args.get(0).equalsIgnoreCase("access") && visits != null) {
+            visits.access(player, args.size() > 1 ? args.get(1) : null);
+            return;
+        }
         if (args.get(0).equalsIgnoreCase("visitors") && visitorMenu != null) {
             if (args.size() > 1 && args.get(1).equalsIgnoreCase("log")) {
                 visitorMenu.openLog(player, 1);
@@ -218,11 +233,29 @@ public final class CommandGarden extends PluginCommand {
             if (args.size() == 2 && (args.get(0).equalsIgnoreCase("visitors") || args.get(0).equalsIgnoreCase("pests"))) {
                 return "log".startsWith(args.get(1).toLowerCase(Locale.ROOT)) ? List.of("log") : List.of();
             }
+            boolean visiting = visits != null && visits.enabled();
+            if (visiting && args.size() == 2 && args.get(0).equalsIgnoreCase("access")) {
+                return accessOptions(args.get(1));
+            }
+            if (visiting && args.size() == 2 && args.get(0).equalsIgnoreCase("visit")) {
+                String start = args.get(1).toLowerCase(Locale.ROOT);
+                List<String> names = new ArrayList<>();
+                for (Player online : Bukkit.getOnlinePlayers()) {
+                    if (online != player && player.canSee(online)
+                            && online.getName().toLowerCase(Locale.ROOT).startsWith(start)) {
+                        names.add(online.getName());
+                    }
+                }
+                return names;
+            }
             if (args.size() > 1) {
                 return List.of();
             }
             String typed = args.isEmpty() ? "" : args.get(0).toLowerCase(Locale.ROOT);
             List<String> own = new ArrayList<>(List.of("milestones", "level", "visitors", "upgrades", "composter", "pests"));
+            if (visiting) {
+                own.addAll(List.of("visit", "access"));
+            }
             own.removeIf(option -> !option.startsWith(typed));
             return own;
         }
@@ -233,6 +266,7 @@ public final class CommandGarden extends PluginCommand {
             String verb = args.get(0).toLowerCase(Locale.ROOT);
             if (args.size() == 2) {
                 switch (verb) {
+                    case "access" -> options.addAll(accessOptions(""));
                     case "farmhouse" -> options.addAll(List.of("set", "unset"));
                     case "apply", "default", "delete" -> {
                         options.addAll(worlds.presets().ids());
@@ -371,6 +405,16 @@ public final class CommandGarden extends PluginCommand {
             case "pests" -> pests(player, args);
             default -> messages.send(player, "admin-help");
         }
+    }
+
+    private static List<String> accessOptions(String typed) {
+        List<String> out = new ArrayList<>();
+        for (GardenVisits.Access access : GardenVisits.Access.values()) {
+            if (access.key().startsWith(typed.toLowerCase(Locale.ROOT))) {
+                out.add(access.key());
+            }
+        }
+        return out;
     }
 
     private static String lower(String value) {
@@ -1056,8 +1100,7 @@ public final class CommandGarden extends PluginCommand {
             messages.send(sender, "admin-milestone-usage");
             return;
         }
-        milestones.store().set(target.garden(), crop.id(), amount);
-        milestones.store().save(target.garden());
+        milestones.correct(target.garden(), crop, amount);
         messages.send(sender, "admin-milestone-set", "%player%", who, "%crop_name%", crop.displayName(),
                 "%total%", String.format("%,d", Math.max(0, amount)),
                 "%tier%", String.valueOf(crop.tierOf(Math.max(0, amount))));

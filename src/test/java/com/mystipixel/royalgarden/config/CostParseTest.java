@@ -30,6 +30,7 @@ class CostParseTest {
         assertEquals(new Cost("coins", 1_000_000), compact("1e6 coins"));
         assertEquals(new Cost("coins", 2_500), compact("2.5k coins"));
         assertEquals(new Cost("gems", 1_200_000), compact("1.2M gems"));
+        assertEquals(new Cost("coins", 4_100_000), compact("4.1m coins"));
     }
 
     @Test

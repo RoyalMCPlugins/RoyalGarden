@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.config;
 
+import com.mystipixel.royalgarden.garden.GardenVisits;
 import com.mystipixel.royalgarden.garden.Overgrowth;
 import com.mystipixel.royalskyblock.currency.Cost;
 import org.bukkit.Difficulty;
@@ -284,6 +285,28 @@ public final class GardenConfig extends YamlFile {
         return name == null || name.isBlank() ? fallback : name.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** How long a first click on a plot for sale waits for a second one; 0 buys on the first. */
+    public long unlockConfirmMillis() {
+        return Durations.parseMillis(yaml().getString("unlock.confirm-window", "0s"), 10_000L,
+                "config.yml unlock.confirm-window", logger);
+    }
+
+    /** Whether players may visit each other with {@code /garden visit}. */
+    public boolean visitingEnabled() {
+        return yaml().getBoolean("visiting.enabled", false);
+    }
+
+    /** For Gardens whose owner never chose. Private if it cannot be read. */
+    public GardenVisits.Access defaultAccess() {
+        GardenVisits.Access access = GardenVisits.Access.parse(yaml().getString("visiting.default-access"));
+        return access == null ? GardenVisits.Access.PRIVATE : access;
+    }
+
+    /** Visitors in one Garden at once; 0 for no limit. */
+    public int maxVisitors() {
+        return yaml().getInt("visiting.max-visitors", 10);
+    }
+
     /** Whether every Garden is copied before the one-time move to a Garden per profile. */
     public boolean backupBeforeMove() {
         return yaml().getBoolean("profiles.backup-before-move", true);
@@ -411,7 +434,7 @@ public final class GardenConfig extends YamlFile {
             return null;
         }
         String cleaned = raw.trim().replace(",", "").replace("_", "");
-        double times = cleaned.isEmpty() ? 1 : switch (Character.toLowerCase(cleaned.charAt(cleaned.length() - 1))) {
+        long times = cleaned.isEmpty() ? 1 : switch (Character.toLowerCase(cleaned.charAt(cleaned.length() - 1))) {
             case 'k' -> 1_000;
             case 'm' -> 1_000_000;
             case 'b' -> 1_000_000_000;
@@ -424,7 +447,8 @@ public final class GardenConfig extends YamlFile {
             return null;
         }
         try {
-            return Double.parseDouble(cleaned) * times;
+            // not a double times 1000: 4.1m would come out as 4099999.9999999995
+            return new java.math.BigDecimal(cleaned).multiply(java.math.BigDecimal.valueOf(times)).doubleValue();
         } catch (NumberFormatException notANumber) {
             return null;
         }

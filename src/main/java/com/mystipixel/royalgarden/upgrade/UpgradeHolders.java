@@ -81,7 +81,7 @@ public final class UpgradeHolders implements HolderProvider {
                 YamlConfiguration section = new YamlConfiguration();
                 section.set("effects", EffectTemplate.fill(effects, lists, text));
                 section.set("conditions", EffectTemplate.fill(conditions, lists, text));
-                NamespacedKey id = new NamespacedKey(plugin, "garden_upgrade_" + crop.id() + "_" + level);
+                NamespacedKey id = new NamespacedKey(plugin, "garden_upgrade_" + keyPart(crop.id()) + "_" + level);
                 RoyalHolder holder = RoyalHolderKt.compileRoyalHolder(plugin, id, section,
                         new ViolationContext(plugin, "RoyalGarden crop upgrade " + crop.id() + " level " + level));
                 if (holder != null) {
@@ -93,6 +93,12 @@ public final class UpgradeHolders implements HolderProvider {
             }
         }
         holders = out;
+    }
+
+    // A crop id may have characters a key cannot, such as a space; the hash keeps "a b" and "a_b" apart.
+    static String keyPart(String id) {
+        String safe = id.replaceAll("[^a-z0-9._-]", "_");
+        return safe.equals(id) ? id : safe + "_" + Integer.toHexString(id.hashCode());
     }
 
     private static List<String> names(Set<Material> materials) {

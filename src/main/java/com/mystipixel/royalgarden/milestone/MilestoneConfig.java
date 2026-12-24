@@ -27,10 +27,9 @@ public final class MilestoneConfig extends YamlFile {
 
     public enum Counting { BLOCKS, DROPS }
 
-    private static final Pattern VALID_ID = Pattern.compile("[a-z0-9_-]+");
-
-    private final Map<String, MilestoneCrop> crops = new LinkedHashMap<>();
-    private final Map<Material, MilestoneCrop> byBlock = new EnumMap<>(Material.class);
+    // replaced whole on a reload: placeholders may be reading them on another thread
+    private volatile Map<String, MilestoneCrop> crops = Map.of();
+    private volatile Map<Material, MilestoneCrop> byBlock = Map.of();
     // counts() runs on every crop break and growth, so the world rules are parsed once per load and the
     // answer kept per world name
     private volatile boolean gardensOnly = true;
@@ -55,8 +54,8 @@ public final class MilestoneConfig extends YamlFile {
         if (crops == null) {
             return;                        // called from the super constructor, before fields exist
         }
-        crops.clear();
-        byBlock.clear();
+        Map<String, MilestoneCrop> loaded = new LinkedHashMap<>();
+        Map<Material, MilestoneCrop> blocksOf = new EnumMap<>(Material.class);
         gardensOnly = gardensOnly();
         List<Pattern> patterns = new ArrayList<>();
         for (String pattern : worlds()) {
@@ -69,20 +68,12 @@ public final class MilestoneConfig extends YamlFile {
         barFilled = bar == null ? "&a|" : bar.getString("filled", "&a|");
         barEmpty = bar == null ? "&7|" : bar.getString("empty", "&7|");
         ConfigurationSection root = yaml().getConfigurationSection("crops");
-        if (root == null) {
-            return;
-        }
-        for (String id : root.getKeys(false)) {
+        for (String id : root == null ? Set.<String>of() : root.getKeys(false)) {
             ConfigurationSection c = root.getConfigurationSection(id);
             if (c == null) {
                 continue;
             }
             String key = id.toLowerCase(Locale.ROOT);
-            if (!VALID_ID.matcher(key).matches()) {
-                logger.warning("milestones.yml: crops." + id + ": an id may only have letters, digits, _ and -;"
-                        + " skipped. Use display-name for the name players see.");
-                continue;
-            }
             Set<Material> blocks = materials(c.getStringList("blocks"), "crops." + id + ".blocks");
             if (blocks.isEmpty()) {
                 logger.warning("milestones.yml: crops." + id + " has no valid blocks; skipped.");
@@ -107,11 +98,13 @@ public final class MilestoneConfig extends YamlFile {
                     c.getBoolean("natural-only", true),
                     c.getBoolean("stacked", false),
                     tiers);
-            crops.put(key, crop);
+            loaded.put(key, crop);
             for (Material block : blocks) {
-                byBlock.put(block, crop);
+                blocksOf.put(block, crop);
             }
         }
+        crops = loaded;
+        byBlock = blocksOf;
     }
 
     // From amounts: [...], or from first / growth / count / round-to.

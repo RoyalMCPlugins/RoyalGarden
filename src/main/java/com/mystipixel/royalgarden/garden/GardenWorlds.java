@@ -197,6 +197,11 @@ public final class GardenWorlds {
         return store.get(owner);
     }
 
+    /** Farmable plots owned, for placeholders; reads the file of a Garden that is not loaded. */
+    public int peekPlots(UUID owner) {
+        return store.peekPlots(owner);
+    }
+
     /**
      * For placeholders, which scoreboard plugins may resolve off the main thread: the cached state, else read
      * on the main thread (now when already on it, or on the next tick, returning null meanwhile).

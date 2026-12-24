@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.level;
 
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
@@ -143,6 +144,7 @@ public final class GardenLevels {
             for (String line : lines) {
                 online.sendMessage(Text.color(Messages.fill(line, placeholders)));
             }
+            GardenTriggers.levelUp(online, owner, level);
         }
     }
 

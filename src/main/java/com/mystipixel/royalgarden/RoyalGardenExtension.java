@@ -1,5 +1,8 @@
 package com.mystipixel.royalgarden;
 
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
+import com.mystipixel.royalgarden.garden.ProgressPlaceholders;
+import com.mystipixel.royalgarden.garden.GardenVisits;
 import com.mystipixel.royalgarden.command.CommandDesk;
 import com.mystipixel.royalgarden.command.CommandGarden;
 import com.mystipixel.royalgarden.command.CommandGardenIdle;
@@ -102,6 +105,7 @@ public final class RoyalGardenExtension extends Extension {
     private GardenProtection protection;
     private VisitorProtection visitorProtection;
     private ClearingService clearing;
+    private GardenVisits visits;
     private PluginCommand gardenCommand;
     private PluginCommand deskCommand;
     // /garden while idle: says why, does nothing else
@@ -433,6 +437,7 @@ public final class RoyalGardenExtension extends Extension {
         UnlockService unlocks = new UnlockService(config, messages, currency, gardens, getLogger());
         PresetService presetService = new PresetService(config, messages, currency, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
+        GardenTriggers.register(getLogger());
         this.sam = new Sam(getPlugin(), config, menu);
         this.protection = new GardenProtection(gardens, config, messages);
         this.visitorProtection = new VisitorProtection(messages);
@@ -550,6 +555,7 @@ public final class RoyalGardenExtension extends Extension {
         pests.setPayment(levels::level, (player, amount) -> levels.give(player, amount, "level-source-pest"),
                 copperPayer::payCopper, visitorConfig::copperCurrency);
         pests.setCrops(milestoneConfig::crop);
+        pests.setCurrency(currency);
         visitorProtection.setMayFight(entity -> !pestConfig.ownerOnly() && pests != null && pests.typeOf(entity) != null);
         pests.onChange(PestHolders::refreshGarden);
         milestoneListener.onHarvest(pests::harvested);
@@ -561,10 +567,12 @@ public final class RoyalGardenExtension extends Extension {
         pestHolders.register();
         schedulePests();
 
+        this.visits = new GardenVisits(config, messages, gardens, () -> evacuationPoint(host));
         followOwners(host, data, presetService);
         openGardens();
 
         VisitorPlaceholders visitorPlaceholders = new VisitorPlaceholders(visitors);
+        ProgressPlaceholders progress = new ProgressPlaceholders(gardens, milestones);
         UpgradeService upgradeLookup = upgrades;
         ComposterService composterLookup = composter;
         PestService pestLookup = pests;
@@ -582,6 +590,9 @@ public final class RoyalGardenExtension extends Extension {
                 value = composterLookup.resolve(player, key);
             }
             if (value == null) {
+                value = progress.resolve(player, key);
+            }
+            if (value == null) {
                 value = clearingLookup.resolve(player, key);
             }
             return value != null ? value : pestLookup.resolve(player, key);
@@ -596,6 +607,7 @@ public final class RoyalGardenExtension extends Extension {
         garden.setComposter(composter, composterMenu);
         garden.setPests(pests, pestMenu);
         garden.setClearing(clearing);
+        garden.setVisits(visits);
         this.gardenCommand = garden;
         this.deskCommand = new CommandDesk(getPlugin(), config.commandName("desk", "desk"), menu);
         gardenCommand.register();
@@ -646,6 +658,7 @@ public final class RoyalGardenExtension extends Extension {
             composter.left(garden);
             pests.left(garden);
             clearing.left(garden);
+            visits.sendAway(garden, true);
         });
         // an id is recorded for every profile someone plays, so ask whether anything was done with it
         YamlWriter files = writer;

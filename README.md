@@ -471,11 +471,40 @@ The **Pests** button on the desk and `/garden pests` show the board with each pl
 plot with pests takes you there (`menu.locate-teleport`). The **Pest Log** (`/garden pests log`) lists
 every kind of pest and how many you have killed. `/garden reset` clears a Garden's pests.
 
+**Sprays and traps** (`spray:` and `trap:` in `pests.yml`, both off until enabled) are bought per plot on the
+Pests page: right-click to spray, which keeps pests off the plot for `lasts`; shift-right-click to set a trap,
+which catches the next `catches` pests for `reward-percent` of their Copper and Garden XP.
+
 Placeholders: `%royalgarden_pests_alive%`, `_infested` (plots), `_killed`,
 `%royalgarden_pests_<pest>_killed%` and `%royalgarden_pests_plot_<plot>%` (pests on that plot of the
 player's Garden). Admins: `/garden pests <player> spawn [pest|random] [plot]` (off the cooldown and chance
 but within the caps; the Garden must be loaded), `clear`, `stats` and `reset-stats`. The console can run
 it too.
+
+### Visiting other Gardens
+
+With `visiting.enabled: true` in `config.yml`, players run `/garden visit <player>` to look around the Garden of
+an online player, and `/garden access private|coop|public` to choose who may visit theirs (`coop`: members of the
+coop profile it is on). Gardens whose owner has not chosen use `visiting.default-access`, which ships as
+`private`. Visitors cannot build, take, drop or use anything, and are sent away when the owner leaves, switches
+profile or closes the Garden. `visiting.max-visitors` caps how many fit.
+
+### Events, triggers and progress placeholders
+
+Each of these is a Bukkit event (package `com.mystipixel.royalgarden.api`) and a libreforge trigger, for quests,
+battle passes and any other Eco config:
+
+| Trigger | `text` | `value` |
+|---|---|---|
+| `garden_plot_unlock` | plot | plots now owned |
+| `garden_level_up` | — | level |
+| `garden_visitor_served` | visitor id | visitors served |
+| `garden_pest_kill` | pest id | pests killed |
+| `garden_milestone` | crop id | tier |
+
+Plain numbers that also work for offline players, so leaderboard plugins can rank by them:
+`%royalgarden_plots_unlocked%`, `_plots_total`, `_milestones_harvested` (all crops), `_milestones_tiers` (all
+crops), `%royalgarden_milestone_<crop>_harvested%` and `%royalgarden_milestone_<crop>_tier%`.
 
 ### Permissions
 

@@ -81,6 +81,22 @@ infested-conditions: []
 confine:
   check-every-seconds: 2
 
+# Sold on the Pests page, per plot. Both are off until enabled.
+# Spray (right-click a plot) keeps pests off it for a while.
+spray:
+  enabled: false
+  cost: 2500 coins
+  lasts: 1h
+  # Percent of the pests that would have come that still do. 0 = none.
+  pest-chance: 0
+# Trap (shift-right-click a plot) catches the next pests that would have come
+# to it. A caught pest pays part of its Copper and Garden XP, and is not a kill.
+trap:
+  enabled: false
+  cost: 5000 coins
+  catches: 5
+  reward-percent: 50
+
 # One entry per kind of pest. The id is used in placeholders, commands and
 # the log, and must be a-z, 0-9 and _.
 #   command      console command that spawns it: %x% %y% %z% %world% %player%

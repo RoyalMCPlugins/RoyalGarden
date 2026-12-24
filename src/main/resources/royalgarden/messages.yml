@@ -331,3 +331,37 @@ admin-pests-cleared: "&aRemoved %amount% pest(s) from %player%'s Garden."
 admin-pests-stats: "&a%player%&7: %alive%/%max_per_garden% pests alive, %infested% plot(s) infested, %killed% killed."
 admin-pests-reset: "&aReset %player%'s pest kills."
 console-help: "&7From the console: garden xp|level|milestone|visitor|upgrade|composter|pests|reset|unlock|lock|clear|info|profiles|move|reload …"
+
+# Buying a plot with unlock.confirm-window set. %plot% %cost% %time%
+unlock-confirm: "&eBuy plot &f%plot%&e for &6%cost%&e? Click again within %time% to confirm."
+
+# /garden visit and /garden access. %player% %access%
+visiting-off: "&cVisiting other Gardens is turned off."
+visiting-usage: "&c/garden visit <player>"
+visiting-not-online: "&c%player% is not online."
+visiting-no-garden: "&c%player% has no Garden yet."
+visiting-own: "&eThat is your own Garden: use &f/garden&e."
+visiting-refused: "&c%player% is not letting you visit their Garden."
+visiting-full: "&c%player%'s Garden has as many visitors as it can take."
+visiting-welcome: "&aWelcome to %player%'s Garden!"
+visiting-arrived: "&e%player% is visiting your Garden."
+visiting-closed: "&e%player%'s Garden is not open to visitors any more."
+visiting-access: "&eYour Garden is open to: &f%access%&e. Change it with &f/garden access private|coop|public"
+visiting-access-usage: "&c/garden access private|coop|public"
+visiting-access-set: "&aYour Garden is now open to: &f%access%"
+visiting-access-private: "nobody"
+visiting-access-coop: "your coop"
+visiting-access-public: "everyone"
+
+# Spray and traps. %plot% %cost% %time% %catches% %left%
+pest-spray-hint: "&eRight-click&7 to spray for &6%cost%&7: no pests for &f%time%"
+pest-spray-active: "&aSprayed &7for another &f%time%"
+pest-spray-already: "&cPlot %plot% is already sprayed."
+pest-spray-bought: "&aSprayed plot &f%plot%&a for %time%. &7(%cost%&7)"
+pest-trap-hint: "&eShift-right-click&7 to set a trap for &6%cost%&7: catches &f%catches%"
+pest-trap-active: "&aTrap set&7: catches &f%left%&7 more"
+pest-trap-already: "&cPlot %plot% already has a trap."
+pest-trap-bought: "&aSet a trap on plot &f%plot%&a that catches %catches% pest(s). &7(%cost%&7)"
+pest-tool-cannot-afford: "&cYou need %cost%&c for that."
+# Also %pest_name% %copper% %currency% %xp%
+pest-trapped: "&aYour trap on plot &f%plot%&a caught a %pest_name%&a! &7(+%copper% %currency%, +%xp% Garden XP, %left% catches left)"

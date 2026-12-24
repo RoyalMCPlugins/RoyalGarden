@@ -1,5 +1,7 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.config.Durations;
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.config.Placeholders;
@@ -57,6 +59,15 @@ public final class UnlockService {
     private final GardenWorlds worlds;
     private final Logger logger;
     private Levels levels;
+
+    // a first click on a plot, waiting for the second
+    private record Armed(UUID garden, int px, int pz, Cost cost, long until) {
+        boolean matches(UUID garden, int px, int pz, Cost cost) {
+            return this.garden.equals(garden) && this.px == px && this.pz == pz && this.cost.equals(cost);
+        }
+    }
+
+    private final Map<UUID, Armed> armed = new java.util.HashMap<>();
 
     public UnlockService(GardenConfig config, Messages messages, CurrencyService currency,
                          GardenWorlds worlds, Logger logger) {
@@ -255,6 +266,18 @@ public final class UnlockService {
             messages.send(player, "unlock-cannot-afford", "%plot%", plot, "%cost%", display(cost));
             return false;
         }
+        long confirm = config.unlockConfirmMillis();
+        if (confirm > 0 && !cost.isFree()) {
+            long now = System.currentTimeMillis();
+            Armed first = armed.remove(player.getUniqueId());
+            if (first == null || !first.matches(garden, px, pz, cost) || now > first.until()) {
+                armed.values().removeIf(old -> now > old.until());
+                armed.put(player.getUniqueId(), new Armed(garden, px, pz, cost, now + confirm));
+                messages.send(player, "unlock-confirm", "%plot%", plot, "%cost%", display(cost),
+                        "%time%", Durations.format(confirm));
+                return false;
+            }
+        }
         if (!currency.charge(player, cost)) {
             messages.send(player, "payment-failed");
             return false;
@@ -284,6 +307,7 @@ public final class UnlockService {
         if (levels != null) {
             levels.unlocked(player, purchase);
         }
+        GardenTriggers.plotUnlocked(player, garden, plot, state.purchasedCount());
         return true;
     }
 

@@ -53,6 +53,34 @@ public final class GardenStore {
         return cache.get(owner);
     }
 
+    private final PeekCache<Integer> plotsPeeked = new PeekCache<>();
+
+    /** Farmable plots owned, for placeholders: from the file if this Garden is not loaded. Safe from any thread. */
+    public int peekPlots(UUID owner) {
+        GardenState cached = cache.get(owner);
+        return cached != null ? cached.purchasedCount() : plotsPeeked.get(owner, this::countPlots);
+    }
+
+    private int countPlots(UUID owner) {
+        GardenState counted = new GardenState(owner);
+        File file = fileFor(owner);
+        if (writer.exists(file)) {
+            YamlConfiguration yaml = new YamlConfiguration();
+            try {
+                writer.load(yaml, file);
+            } catch (IOException | InvalidConfigurationException unreadable) {
+                return 0;                              // reported when the Garden itself is loaded
+            }
+            for (String entry : yaml.getStringList("unlocked")) {
+                int[] plot = parsePair(entry);
+                if (plot != null) {
+                    counted.forceUnlock(plot[0], plot[1]);
+                }
+            }
+        }
+        return counted.purchasedCount();
+    }
+
     /** Forget the cached copy; every change is already saved or queued, so the next {@link #get} reads it back. */
     public void unload(UUID owner) {
         cache.remove(owner);
@@ -139,6 +167,7 @@ public final class GardenStore {
         state.setLegacyWallsCleared(yaml.getBoolean("legacy-walls-cleared", false));
         state.setBarnVersion(yaml.getInt("barn-version", 1));        // none recorded: the original barn
         state.setFarmhouse(yaml.getString("farmhouse"));
+        state.setAccess(yaml.getString("access"));
         state.setXp(yaml.getLong("xp", 0));
         state.setLevelPaid(yaml.getInt("level-paid", 0));
         return state;
@@ -241,6 +270,7 @@ public final class GardenStore {
         yaml.set("legacy-walls-cleared", state.legacyWallsCleared());
         yaml.set("barn-version", state.barnVersion());
         yaml.set("farmhouse", state.farmhouse());
+        yaml.set("access", state.access());
         yaml.set("xp", state.xp());
         yaml.set("level-paid", state.levelPaid());
         return yaml.saveToString();

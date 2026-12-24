@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.visitor;
 
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
@@ -348,6 +349,7 @@ public final class VisitorService {
             data.setLastArrival(System.currentTimeMillis());      // the clock was stopped; restart it
         }
         store.save(owner);
+        GardenTriggers.visitorServed(player, owner, offer.visitor(), data.served());
 
         String[] placeholders = placeholders(owner, offer);
         payCopper(player, offer.copper());

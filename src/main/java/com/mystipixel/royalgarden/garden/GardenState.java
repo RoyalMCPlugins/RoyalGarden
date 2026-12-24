@@ -43,6 +43,7 @@ public final class GardenState {
     private String farmhouse;
     private long xp;
     private int levelPaid;
+    private volatile String access;
     private boolean readOnly;
 
     public GardenState(UUID owner) {
@@ -317,6 +318,15 @@ public final class GardenState {
 
     public void setXp(long xp) {
         this.xp = Math.max(0, xp);
+    }
+
+    /** Who may visit, as its owner set it; null if they never did. See {@link GardenVisits.Access}. */
+    public String access() {
+        return access;
+    }
+
+    public void setAccess(String access) {
+        this.access = access;
     }
 
     /** The highest level paid for, so a changed level curve pays none twice and skips none; 0 if not recorded yet. */

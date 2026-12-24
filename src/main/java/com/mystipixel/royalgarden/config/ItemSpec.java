@@ -59,6 +59,21 @@ public final class ItemSpec {
         return plain(material, name, lore);
     }
 
+    /** Adds coloured lines under the lore an item already has. */
+    public static void addLore(ItemStack stack, List<String> lines) {
+        if (lines.isEmpty()) {
+            return;
+        }
+        stack.editMeta(meta -> {
+            List<Component> lore = meta.lore() == null ? new ArrayList<>() : new ArrayList<>(meta.lore());
+            lore.add(Component.empty());
+            for (String line : lines) {
+                lore.add(Text.color(line).decoration(TextDecoration.ITALIC, false));
+            }
+            meta.lore(lore);
+        });
+    }
+
     /** Coloured name and lore, not italicised. */
     public static ItemStack plain(Material material, String name, List<String> lore) {
         ItemStack stack = new ItemStack(material);

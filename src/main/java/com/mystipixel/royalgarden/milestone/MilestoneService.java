@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.milestone;
 
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalskyblock.util.Text;
@@ -119,6 +120,10 @@ public final class MilestoneService {
             player.sendMessage(Text.color(Messages.fill(line, withPlayer)));
         }
         tierListener.reached(player, crop, tier);
+        UUID garden = GardenOwners.of(player);
+        if (garden != null) {
+            GardenTriggers.milestone(player, garden, crop.id(), tier);
+        }
     }
 
     public String[] placeholders(MilestoneCrop crop, int tier, long total) {

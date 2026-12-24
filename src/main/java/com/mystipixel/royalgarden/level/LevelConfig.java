@@ -106,8 +106,10 @@ public final class LevelConfig extends YamlFile {
         return yaml().getString("level-up-sound", "ui.toast.challenge_complete");
     }
 
-    public ConfigurationSection progressBar() {
-        return yaml().getConfigurationSection("progress-bar");
+    /** The {@code progress-bar:} for a fraction from 0 to 1. */
+    public String bar(double fraction) {
+        return Tiers.bar(fraction, Math.clamp(yaml().getInt("progress-bar.length", 20), 1, 100),
+                yaml().getString("progress-bar.filled", "&a|"), yaml().getString("progress-bar.empty", "&7|"));
     }
 
     public ConfigurationSection rewards() {

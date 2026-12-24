@@ -76,7 +76,7 @@ public final class PestConfig extends YamlFile {
     }
 
     public boolean enabled() {
-        return yaml().getBoolean("enabled", true);
+        return isUsable() && yaml().getBoolean("enabled", true);
     }
 
     public Collection<PestType> pests() {

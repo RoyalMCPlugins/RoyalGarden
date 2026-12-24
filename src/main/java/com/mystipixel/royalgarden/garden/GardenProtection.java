@@ -471,4 +471,27 @@ public final class GardenProtection implements Listener {
             worlds.sweepMobs(world, event.getEntities());
         }
     }
+
+    // A Garden has no nether or end behind it, so a portal would lead out into the server's own worlds.
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPortalCreate(org.bukkit.event.world.PortalCreateEvent event) {
+        if (GardenWorlds.isGarden(event.getWorld())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPlayerPortal(org.bukkit.event.player.PlayerPortalEvent event) {
+        if (GardenWorlds.isGarden(event.getFrom().getWorld())) {
+            event.setCancelled(true);
+        }
+    }
+
+    // Items and mobs too: thrown through, they would leave the profile the Garden belongs to.
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onEntityPortal(org.bukkit.event.entity.EntityPortalEvent event) {
+        if (GardenWorlds.isGarden(event.getFrom().getWorld())) {
+            event.setCancelled(true);
+        }
+    }
 }

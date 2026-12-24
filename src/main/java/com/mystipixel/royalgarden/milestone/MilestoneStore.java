@@ -27,6 +27,8 @@ public final class MilestoneStore {
     private final Logger logger;
     private final YamlWriter writer;
     private final Map<UUID, Map<String, Long>> totals = new HashMap<>();
+    // player -> crop -> highest tier paid, so changed tiers pay none twice and skip none
+    private final Map<UUID, Map<String, Integer>> paid = new HashMap<>();
     // concurrent: a failed write marks its player dirty again from the writer thread
     private final Set<UUID> dirty = ConcurrentHashMap.newKeySet();
     private final Set<UUID> unreadable = new HashSet<>();
@@ -60,14 +62,35 @@ public final class MilestoneStore {
         return now;
     }
 
+    /** The highest tier paid for, or {@code ifUnknown} if none was recorded yet. */
+    public int paidTier(UUID player, String crop, int ifUnknown) {
+        totals(player);
+        Map<String, Integer> tiers = paid.get(player);
+        return tiers == null ? ifUnknown : tiers.getOrDefault(crop, ifUnknown);
+    }
+
+    public void setPaidTier(UUID player, String crop, int tier) {
+        totals(player);
+        Integer before = paid.computeIfAbsent(player, ignored -> new HashMap<>()).put(crop, tier);
+        if (before == null || before != tier) {
+            dirty.add(player);
+        }
+    }
+
+    /** A correction: the tiers up to the new total count as paid, those above it do not. */
     public void set(UUID player, String crop, long amount) {
         totals(player).put(crop, Math.max(0, amount));
+        Map<String, Integer> tiers = paid.get(player);
+        if (tiers != null) {
+            tiers.remove(crop);
+        }
         dirty.add(player);
     }
 
     /** The file is moved aside, not deleted. */
     public void reset(UUID player) {
         totals.put(player, new HashMap<>());
+        paid.remove(player);
         unreadable.remove(player);
         File file = fileFor(player);
         writer.flush(file.toPath());
@@ -104,6 +127,14 @@ public final class MilestoneStore {
                 out.put(crop, Math.max(0, crops.getLong(crop)));
             }
         }
+        ConfigurationSection tiers = yaml.getConfigurationSection("tiers-paid");
+        if (tiers != null) {
+            Map<String, Integer> reached = new HashMap<>();
+            for (String crop : tiers.getKeys(false)) {
+                reached.put(crop, Math.max(0, tiers.getInt(crop)));
+            }
+            paid.put(player, reached);
+        }
         return out;
     }
 
@@ -123,6 +154,9 @@ public final class MilestoneStore {
         for (Map.Entry<String, Long> entry : values.entrySet()) {
             yaml.set("crops." + entry.getKey(), entry.getValue());
         }
+        for (Map.Entry<String, Integer> entry : paid.getOrDefault(player, Map.of()).entrySet()) {
+            yaml.set("tiers-paid." + entry.getKey(), entry.getValue());
+        }
         writer.write(fileFor(player).toPath(), yaml.saveToString(), () -> dirty.add(player));
     }
 
@@ -135,6 +169,7 @@ public final class MilestoneStore {
     public void unload(UUID player) {
         save(player);
         totals.remove(player);
+        paid.remove(player);
         unreadable.remove(player);
     }
 }

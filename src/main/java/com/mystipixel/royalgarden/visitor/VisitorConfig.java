@@ -332,7 +332,7 @@ public final class VisitorConfig extends YamlFile {
     }
 
     public boolean enabled() {
-        return yaml().getBoolean("enabled", true);
+        return isUsable() && yaml().getBoolean("enabled", true);
     }
 
     /** While the player is online. */

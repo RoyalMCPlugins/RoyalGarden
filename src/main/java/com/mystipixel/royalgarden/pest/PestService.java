@@ -49,6 +49,10 @@ import java.util.random.RandomGenerator;
  */
 public final class PestService implements Listener {
 
+    private static final long VANISH_MILLIS = 15_000L;
+    // pest types already warned about, so a bad one is reported once
+    private final java.util.Set<String> vanishWarned = new java.util.HashSet<>();
+
     /** Pays Garden XP: player, amount. */
     public interface XpSink {
         void give(UUID player, long amount);
@@ -374,6 +378,17 @@ public final class PestService implements Listener {
         }
     }
 
+    // Killed pests are taken off the record as they die, so one that is just gone was removed by something.
+    private void noteVanished(World world, Alive pest) {
+        if (System.currentTimeMillis() - pest.spawned() <= VANISH_MILLIS && vanishWarned.add(pest.type())) {
+            logger.warning("A '" + pest.type() + "' pest disappeared right after it spawned"
+                    + (world.getDifficulty() == org.bukkit.Difficulty.PEACEFUL
+                    ? ". Gardens are peaceful, which removes hostile mobs: give it a base mob that is not hostile"
+                    + " (its mob: in EcoMobs), or change world.difficulty in config.yml."
+                    : "; another plugin may be removing it."));
+        }
+    }
+
     private boolean overCap(PestStore.Data data, int plot) {
         int perPlot = config.maxPerPlot();
         int perGarden = config.maxPerGarden();
@@ -405,6 +420,7 @@ public final class PestService implements Listener {
                             || (world.isChunkLoaded(cx, cz) && world.getChunkAt(cx, cz).isEntitiesLoaded());
                     if (gone) {
                         data.removeAlive(entry.getKey());
+                        noteVanished(world, pest);
                         dirty = true;
                     }
                     continue;

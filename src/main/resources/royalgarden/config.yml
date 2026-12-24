@@ -33,11 +33,33 @@ generation:
   # Remove the stone-brick plot walls old versions built. Runs once per Garden.
   clear-legacy-walls: true
 
+# Every RoyalSkyblock profile has its own Garden, Ironman ones included. Coop
+# members share the island, not the Garden: each has their own.
+profiles:
+  # The first start with a Garden per profile gives each existing Garden to its
+  # player's oldest profile that is not Ironman (the oldest one if all are), when
+  # they next join; their other profiles start a new Garden. Before that, every
+  # Garden (worlds and data) is copied to backups/ in this folder, once. Gardens
+  # stay closed until the copy is done, so check there is disk space for it.
+  # To give a Garden to another profile afterwards: /garden move.
+  backup-before-move: true
+  # Delete a Garden when its profile is deleted, or when what its player left on
+  # a coop is claimed or expires (RoyalSkyblock's forfeit rules). With payout
+  # rules the Garden moves with them instead. false keeps it on disk, unused.
+  delete-garden-with-profile: true
+  # A copy of each deleted Garden is kept in deleted/ for this many days.
+  # 0 = for good.
+  keep-deleted-days: 30
+
 # A plot can be bought when it touches (not diagonally) one you already own.
 unlock:
   # Most plots a player may own, farmhouse included. Raise it per rank with the
   # permission royalgarden.limit.<n> (the highest one a player has wins).
   max-plots: 25
+
+  # Ask for a second click within this long before a plot is bought (10s, 1m).
+  # 0s = one click buys it.
+  confirm-window: 0s
 
   # Applies to every purchase unless by-count / by-plot say otherwise.
   default:
@@ -85,6 +107,18 @@ unlock:
   #           min: 100
   #           message: "&cCorner plots need island level 100."
   by-plot: {}
+
+# Players visiting each other: /garden visit <player>, and /garden access
+# private|coop|public to choose who may come. Visitors can only look around (see
+# visitors-can-build and visitors-can-interact under protection:), and leave when
+# the owner does. Staff with royalgarden.admin can always visit.
+visiting:
+  enabled: false
+  # For Gardens whose owner has not chosen: private, coop (members of the coop
+  # profile the Garden is on) or public.
+  default-access: private
+  # Most visitors in one Garden at once. 0 = no limit.
+  max-visitors: 10
 
 # What stands on the centre plot. The default is the bundled barn, farmbarn.schem,
 # which is written to this folder the first time it is needed. Blank = the plain
@@ -149,8 +183,14 @@ clearing:
 
 # Which presets players can choose, and what they cost, is in presets.yml.
 presets:
-  # Paste crops, stems, cane, berries etc. at age 0 instead of as captured, so a
-  # fresh preset is a planted farm, not a free harvest. Recommended for contests.
+  # Whether presets paste their crops. Off: a preset lays out the farm (farmland,
+  # water, sand, mycelium, soul sand, fences) and the player plants it. Crops,
+  # stems, cane, cactus, mushrooms and berries are left out, because even a crop
+  # at age 0 drops its seed or the crop itself when broken, so a free preset that
+  # pastes them is a free harvest every cooldown. Turn on only for paid presets.
+  paste-crops: false
+  # When paste-crops is on: paste crops, stems, cane, berries etc. at age 0
+  # instead of as captured, so a fresh preset is a planted farm, not a ripe one.
   reset-crop-age: true
   # Blocks never pasted (they become air), anything harvestable on the spot.
   never-paste:

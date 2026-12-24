@@ -1,6 +1,7 @@
 package com.mystipixel.royalgarden.visitor;
 
 import com.mystipixel.royalgarden.config.Durations;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import org.bukkit.OfflinePlayer;
 
 import java.util.Locale;
@@ -33,7 +34,7 @@ public final class VisitorPlaceholders {
     /** Null if the key is not one of ours. */
     public String resolve(OfflinePlayer player, String key) {
         String params = key.toLowerCase(Locale.ROOT);
-        VisitorStore.Data data = service.store().peek(player.getUniqueId());
+        VisitorStore.Data data = service.store().peek(GardenOwners.peek(player));
         switch (params) {
             case "visitors_served":
                 return String.valueOf(data.served());
@@ -48,9 +49,9 @@ public final class VisitorPlaceholders {
             case "visitors_waiting":
                 return String.valueOf(data.queued());
             case "visitors_max_queue":
-                return String.valueOf(service.maxQueue(player.getUniqueId()));
+                return String.valueOf(service.maxQueue(GardenOwners.peek(player)));
             case "visitors_next": {
-                long next = service.untilNext(player.getUniqueId(), data);
+                long next = service.untilNext(GardenOwners.peek(player), data);
                 return next < 0 ? "" : Durations.format(next);
             }
             default:

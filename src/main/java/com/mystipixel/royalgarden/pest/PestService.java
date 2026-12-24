@@ -1,9 +1,15 @@
 package com.mystipixel.royalgarden.pest;
 
+import com.mystipixel.royalgarden.config.Durations;
+import com.mystipixel.royalgarden.config.GardenConfig;
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
+import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
+import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
 import com.mystipixel.royalgarden.pest.PestStore.Alive;
 import com.mystipixel.royalgarden.visitor.VisitorMath;
@@ -23,8 +29,6 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
-import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
@@ -50,6 +54,10 @@ import java.util.random.RandomGenerator;
  */
 public final class PestService implements Listener {
 
+    private static final long VANISH_MILLIS = 15_000L;
+    // pest types already warned about, so a bad one is reported once
+    private final java.util.Set<String> vanishWarned = new java.util.HashSet<>();
+
     /** Pays Garden XP: player, amount. */
     public interface XpSink {
         void give(UUID player, long amount);
@@ -64,6 +72,7 @@ public final class PestService implements Listener {
 
     private static final NamespacedKey ECOMOBS_MOB = NamespacedKey.fromString("ecomobs:mob");
 
+    private final Plugin plugin;
     private final PestConfig config;
     private final PestStore store;
     private final Messages messages;
@@ -76,14 +85,19 @@ public final class PestService implements Listener {
     private XpSink xp = (player, amount) -> { };
     private CopperSink copper = (player, amount) -> { };
     private java.util.function.Supplier<String> currency = () -> "copper";
+    private Purchases money;
+    private java.util.function.Predicate<Player> mayEarnElsewhere = player -> true;
     private Consumer<UUID> changed = owner -> { };
     private java.util.function.Function<String, MilestoneCrop> crops = id -> null;
     private java.util.function.DoubleSupplier rateMultiplier = () -> 1.0;
     // Entities spawned while a pest's command runs, or null when none is running.
     private List<Entity> capturing;
+    // Gardens with a pest on its way, and the tick it was called in, so one tick's harvests bring one pest.
+    private final Map<UUID, Integer> calledIn = new HashMap<>();
 
     public PestService(Plugin plugin, PestConfig config, PestStore store, Messages messages, GardenWorlds gardens,
                        Logger logger) {
+        this.plugin = plugin;
         this.config = config;
         this.store = store;
         this.messages = messages;
@@ -131,9 +145,13 @@ public final class PestService implements Listener {
 
     /** From the milestone listener. Maybe brings a pest. */
     public void harvested(Player player, Block block, MilestoneCrop crop) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.of(player);
         World world = block.getWorld();
-        if (!config.enabled() || !owner.equals(GardenWorlds.ownerOf(world)) || config.pests().isEmpty()) {
+        if (owner == null || !config.enabled() || !owner.equals(GardenWorlds.ownerOf(world)) || config.pests().isEmpty()) {
+            return;
+        }
+        int tick = Bukkit.getCurrentTick();
+        if (Integer.valueOf(tick).equals(calledIn.get(owner))) {
             return;
         }
         int px = GardenLayout.plotAt(block.getX());
@@ -154,7 +172,117 @@ public final class PestService implements Listener {
         if (plot < 0) {
             return;
         }
-        spawn(world, null, plot, crop.id(), random);
+        if (data.isSprayed(plot, System.currentTimeMillis())
+                && !PestMath.rolls(config.sprayedChance(), random.nextDouble())) {
+            return;
+        }
+        if (data.traps(plot) > 0) {
+            trap(player, owner, data, plot, random);
+            return;
+        }
+        calledIn.put(owner, tick);
+        spawnNextTick(world, null, plot, crop.id(), outcome -> { });
+    }
+
+    // The pest that would have come is caught instead: part of its reward, and no kill.
+    private void trap(Player player, UUID owner, PestStore.Data data, int plot, RandomGenerator random) {
+        PestType type = VisitorMath.pickWeighted(config.eligible(Math.max(1, level.applyAsInt(owner))),
+                PestType::weight, random.nextDouble());
+        if (type == null) {
+            return;
+        }
+        data.setTraps(plot, data.traps(plot) - 1);
+        data.setLastSpawn(System.currentTimeMillis());
+        if (!store.save(owner)) {
+            return;
+        }
+        double share = config.trapReward() / 100.0;
+        long copperPaid = Math.round(type.copper().roll(random) * share);
+        long xpPaid = Math.round(type.gardenXp() * share);
+        copper.pay(player, copperPaid);
+        if (xpPaid > 0) {
+            xp.give(owner, xpPaid);
+        }
+        messages.send(player, "pest-trapped", append(placeholders(owner, type, plot),
+                "%copper%", String.format("%,d", copperPaid), "%xp%", String.format("%,d", xpPaid),
+                "%left%", String.valueOf(data.traps(plot))));
+    }
+
+    /** What the Pests page sells for a plot. */
+    public enum Tool {
+        SPRAY, TRAP;
+
+        String key() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** Whether a player may be paid for a pest in somebody else's Garden; not on an Ironman profile. */
+    public void setMayEarnElsewhere(java.util.function.Predicate<Player> allowed) {
+        this.mayEarnElsewhere = allowed;
+    }
+
+    public void setCurrency(Purchases money) {
+        this.money = money;
+    }
+
+    public String price(Tool tool) {
+        Cost cost = config.toolCost(tool.key());
+        return GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : money.format(cost);
+    }
+
+    /** Tells the player how it went; returns whether they bought it. */
+    public boolean buy(Player player, Tool tool, int plot) {
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null || !config.enabled() || !config.toolEnabled(tool.key())) {
+            return false;
+        }
+        String name = PestStore.plotName(plot);
+        GardenState state = gardens.state(owner);
+        if (store.readOnly(owner) || state.readOnly()) {
+            messages.send(player, "garden-unreadable");
+            return false;
+        }
+        int px = PestStore.px(plot);
+        int pz = PestStore.pz(plot);
+        if (!state.isUnlocked(px, pz) || (GardenLayout.isCentre(px, pz) && !config.farmhouse())) {
+            return false;
+        }
+        PestStore.Data data = store.get(owner);
+        long now = System.currentTimeMillis();
+        if (tool == Tool.SPRAY ? data.isSprayed(plot, now) : data.traps(plot) > 0) {
+            messages.send(player, tool == Tool.SPRAY ? "pest-spray-already" : "pest-trap-already", "%plot%", name);
+            return false;
+        }
+        Cost cost = config.toolCost(tool.key());
+        if (GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
+        if (!money.canAfford(player, cost)) {
+            messages.send(player, "pest-tool-cannot-afford", "%cost%", price(tool));
+            return false;
+        }
+        if (!money.charge(player, cost, Purchases.Kind.PEST_TOOL, tool.key())) {
+            messages.send(player, "payment-failed");
+            return false;
+        }
+        if (tool == Tool.SPRAY) {
+            data.setSprayedUntil(plot, now + config.sprayMillis());
+        } else {
+            data.setTraps(plot, config.trapCatches());
+        }
+        if (!store.saveNow(owner)) {
+            data.setSprayedUntil(plot, tool == Tool.SPRAY ? 0 : data.sprayedUntil(plot));
+            data.setTraps(plot, tool == Tool.TRAP ? 0 : data.traps(plot));
+            money.refund(player, cost, Purchases.Kind.PEST_TOOL, tool.key());
+            messages.send(player, "save-failed-refunded");
+            return false;
+        }
+        messages.send(player, tool == Tool.SPRAY ? "pest-spray-bought" : "pest-trap-bought", "%plot%", name, "%cost%", price(tool),
+                "%time%", Durations.format(config.sprayMillis()), "%catches%", String.valueOf(config.trapCatches()));
+        return true;
     }
 
     /** Unlocked, and not the farmhouse unless it is allowed. */
@@ -173,13 +301,24 @@ public final class PestService implements Listener {
     }
 
     /**
-     * Spawns a pest now in a loaded Garden, ignoring cooldown and chance but not the caps.
+     * {@link #spawn} on the next tick, and the way to call it: Paper only runs a command dispatched from inside
+     * another command (an admin's {@code /garden pests}, or a harvest made by a command) once that one is over,
+     * so its pest would not be there yet to be found.
+     */
+    public void spawnNextTick(World world, PestType type, int plot, String crop, Consumer<Outcome> then) {
+        Bukkit.getScheduler().runTask(plugin, () -> then.accept(Bukkit.getWorld(world.getUID()) == null
+                ? Outcome.NOT_LOADED : spawn(world, type, plot, crop, ThreadLocalRandom.current())));
+    }
+
+    /**
+     * Spawns a pest now in a loaded Garden, ignoring cooldown and chance but not the caps. Not while a command
+     * is running: see {@link #spawnNextTick}.
      *
      * @param type a kind of pest, or null for a random pick by weight
      * @param plot a plot, or -1 for a random one with room
      * @param crop the crop being farmed, or null
      */
-    public Outcome spawn(World world, PestType type, int plot, String crop, RandomGenerator random) {
+    private Outcome spawn(World world, PestType type, int plot, String crop, RandomGenerator random) {
         UUID owner = GardenWorlds.ownerOf(world);
         if (owner == null) {
             return Outcome.NOT_LOADED;
@@ -223,7 +362,7 @@ public final class PestService implements Listener {
                 spot.getX(), spot.getY(), spot.getZ(), now));
         data.setLastSpawn(now);
         store.save(owner);
-        Player online = Bukkit.getPlayer(owner);
+        Player online = GardenOwners.onlineOwner(owner);
         if (online != null) {
             messages.send(online, "pest-spawned", placeholders(owner, type, plot));
             sound(online, config.spawnSound());
@@ -255,11 +394,10 @@ public final class PestService implements Listener {
     }
 
     private Entity run(PestType type, Location at, UUID owner, int plot) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
         String command = Messages.fill(type.command(),
                 "%x%", String.valueOf(at.getX()), "%y%", String.valueOf(at.getY()), "%z%", String.valueOf(at.getZ()),
-                "%world%", at.getWorld().getName(), "%player%", player.getName() == null ? owner.toString() : player.getName(),
-                "%uuid%", owner.toString(), "%plot%", PestStore.plotName(plot), "%pest%", type.id());
+                "%world%", at.getWorld().getName(), "%player%", GardenOwners.nameOf(owner),
+                "%uuid%", GardenOwners.playerOf(owner).toString(), "%plot%", PestStore.plotName(plot), "%pest%", type.id());
         List<Entity> spawned = new ArrayList<>();
         List<Entity> outer = capturing;
         capturing = spawned;
@@ -276,10 +414,10 @@ public final class PestService implements Listener {
                 return entity;
             }
         }
-        // A command that spawns a tick later, or outside the spawn event: the newest match standing there.
+        // Spawned outside the spawn event: the match standing there that is new, not a mob from before.
         Entity newest = null;
         for (Entity entity : at.getWorld().getNearbyEntities(at, 2, 3, 2)) {
-            if (candidate(entity, type) && (newest == null || entity.getTicksLived() < newest.getTicksLived())) {
+            if (candidate(entity, type) && entity.getTicksLived() <= 1 && (newest == null || entity.getTicksLived() < newest.getTicksLived())) {
                 newest = entity;
             }
         }
@@ -376,6 +514,17 @@ public final class PestService implements Listener {
         }
     }
 
+    // Killed pests are taken off the record as they die, so one that is just gone was removed by something.
+    private void noteVanished(World world, Alive pest) {
+        if (System.currentTimeMillis() - pest.spawned() <= VANISH_MILLIS && vanishWarned.add(pest.type())) {
+            logger.warning("A '" + pest.type() + "' pest disappeared right after it spawned"
+                    + (world.getDifficulty() == org.bukkit.Difficulty.PEACEFUL
+                    ? ". Gardens are peaceful, which removes hostile mobs: give it a base mob that is not hostile"
+                    + " (its mob: in EcoMobs), or change world.difficulty in config.yml."
+                    : "; another plugin may be removing it."));
+        }
+    }
+
     private boolean overCap(PestStore.Data data, int plot) {
         int perPlot = config.maxPerPlot();
         int perGarden = config.maxPerGarden();
@@ -407,6 +556,7 @@ public final class PestService implements Listener {
                             || (world.isChunkLoaded(cx, cz) && world.getChunkAt(cx, cz).isEntitiesLoaded());
                     if (gone) {
                         data.removeAlive(entry.getKey());
+                        noteVanished(world, pest);
                         dirty = true;
                     }
                     continue;
@@ -475,7 +625,10 @@ public final class PestService implements Listener {
         store.save(owner);
         changed.accept(owner);
         Player killer = entity.getKiller();
-        if (killer == null || !config.enabled() || (config.ownerOnly() && !killer.getUniqueId().equals(owner))) {
+        if (killer == null || !config.enabled() || (config.ownerOnly() && !owner.equals(GardenOwners.of(killer)))) {
+            return;
+        }
+        if (!owner.equals(GardenOwners.of(killer)) && !mayEarnElsewhere.test(killer)) {
             return;
         }
         int plot = record != null ? record.plot() : plotOf(entity);
@@ -489,7 +642,10 @@ public final class PestService implements Listener {
 
     // Copper, Garden XP, then every stacked reward.
     private void pay(Player killer, String typeId, int plot) {
-        UUID id = killer.getUniqueId();
+        UUID id = GardenOwners.of(killer);
+        if (id == null) {
+            return;                                    // their profile is still loading
+        }
         PestType type = config.pest(typeId);
         if (!store.readOnly(id)) {
             PestStore.Data stats = store.get(id);
@@ -531,6 +687,7 @@ public final class PestService implements Listener {
         }
         messages.send(killer, "pest-killed", placeholders);
         sound(killer, config.killSound());
+        GardenTriggers.pestKilled(killer, id, typeId, store.peek(id).kills());
     }
 
     private static void add(ConfigurationSection layer, List<String> commands, List<String> lines) {
@@ -540,17 +697,16 @@ public final class PestService implements Listener {
         }
     }
 
-    // loaded while they are online, so their placeholders read the cache rather than the file
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onJoin(PlayerJoinEvent event) {
-        store.get(event.getPlayer().getUniqueId());
+    /** Loaded while its owner is on it, so their placeholders read the cache rather than the file. */
+    public void arrived(UUID garden) {
+        store.get(garden);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        UUID player = event.getPlayer().getUniqueId();
+    /** The owner left, or switched to another profile. */
+    public void left(UUID garden) {
         // Their Garden may stay loaded a while; its pests are re-read from disk if they are needed again.
-        store.unload(player);
+        store.unload(garden);
+        calledIn.remove(garden);
     }
 
     /** {@code %player% %uuid% %pest% %pest_name% %plot% %pests% %kills% %pest_kills% %alive% %currency%} */
@@ -567,7 +723,7 @@ public final class PestService implements Listener {
                 "%alive%", String.valueOf(data.total()),
                 "%currency%", currency.get(),
                 "%player%", name(owner),
-                "%uuid%", owner.toString()};
+                "%uuid%", GardenOwners.playerOf(owner).toString()};
     }
 
     /** {@code %alive% %infested% %killed% %max_per_garden%} */
@@ -601,7 +757,7 @@ public final class PestService implements Listener {
             return null;
         }
         String what = params.substring("pests_".length());
-        PestStore.Data data = store.peek(player.getUniqueId());
+        PestStore.Data data = store.peek(GardenOwners.peek(player));
         switch (what) {
             case "alive":
                 return String.valueOf(data.total());
@@ -637,8 +793,7 @@ public final class PestService implements Listener {
     }
 
     private static String name(UUID owner) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
-        return player.getName() == null ? owner.toString() : player.getName();
+        return GardenOwners.nameOf(owner);
     }
 
     static String[] append(String[] base, String... more) {

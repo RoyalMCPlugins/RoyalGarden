@@ -1,8 +1,10 @@
 package com.mystipixel.royalgarden.pest;
 
+import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalskyblock.util.Text;
@@ -14,6 +16,7 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
@@ -52,6 +55,9 @@ public final class PestMenu {
             messages.send(player, "pests-disabled");
             return;
         }
+        if (GardenOwners.ofOrTell(player) == null) {
+            return;
+        }
         int grid = GardenLayout.grid();
         int rows = grid + 1;
         int columnOffset = (9 - grid) / 2 + 1;
@@ -60,8 +66,11 @@ public final class PestMenu {
         for (int px = 0; px < grid; px++) {
             for (int pz = 0; pz < grid; pz++) {
                 int plot = PestStore.pack(px, pz);
-                builder.setSlot(pz + 1, px + columnOffset, Slot.builder((viewer, shown) -> plotIcon(viewer, plot))
+                builder.setSlot(pz + 1, px + columnOffset, Slot.builder((viewer, shown) ->
+                                withTools(viewer, plot, plotIcon(viewer, plot)))
                         .onLeftClick((event, slot, clicked) -> locate((Player) event.getWhoClicked(), plot))
+                        .onRightClick((event, slot, clicked) -> buy(event, clicked, PestService.Tool.SPRAY, plot))
+                        .onShiftRightClick((event, slot, clicked) -> buy(event, clicked, PestService.Tool.TRAP, plot))
                         .build());
                 used[pz + 1][px + columnOffset] = true;
             }
@@ -76,7 +85,7 @@ public final class PestMenu {
     }
 
     private ItemStack plotIcon(Player viewer, int plot) {
-        UUID owner = viewer.getUniqueId();
+        UUID owner = GardenOwners.of(viewer);
         GardenState state = gardens.state(owner);
         int px = PestStore.px(plot);
         int pz = PestStore.pz(plot);
@@ -109,8 +118,46 @@ public final class PestMenu {
                 "%pests%", String.valueOf(count), "%list%", String.join("\n", lines), "%status%", status);
     }
 
+    private void buy(InventoryClickEvent event, Menu menu, PestService.Tool tool, int plot) {
+        Player player = (Player) event.getWhoClicked();
+        if (service.buy(player, tool, plot)) {
+            menu.refresh(player);
+        }
+    }
+
+    // Added here rather than in pests.yml's icons, so a server that turns these on later sees the lines too.
+    private ItemStack withTools(Player viewer, int plot, ItemStack icon) {
+        PestConfig config = service.config();
+        UUID owner = GardenOwners.of(viewer);
+        int px = PestStore.px(plot);
+        int pz = PestStore.pz(plot);
+        if (!gardens.state(owner).isUnlocked(px, pz) || (GardenLayout.isCentre(px, pz) && !config.farmhouse())) {
+            return icon;
+        }
+        PestStore.Data data = service.store().get(owner);
+        long now = System.currentTimeMillis();
+        List<String> lines = new ArrayList<>();
+        if (config.toolEnabled("spray")) {
+            lines.add(data.isSprayed(plot, now)
+                    ? messages.raw("pest-spray-active", "%time%", Durations.format(data.sprayedUntil(plot) - now))
+                    : messages.raw("pest-spray-hint", "%cost%", service.price(PestService.Tool.SPRAY),
+                            "%time%", Durations.format(config.sprayMillis())));
+        }
+        if (config.toolEnabled("trap") || data.traps(plot) > 0) {
+            lines.add(data.traps(plot) > 0
+                    ? messages.raw("pest-trap-active", "%left%", String.valueOf(data.traps(plot)))
+                    : messages.raw("pest-trap-hint", "%cost%", service.price(PestService.Tool.TRAP),
+                            "%catches%", String.valueOf(config.trapCatches())));
+        }
+        ItemSpec.addLore(icon, lines);
+        return icon;
+    }
+
     private void locate(Player player, int plot) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         PestStore.Data data = service.store().get(owner);
         PestStore.Alive first = null;
         for (PestStore.Alive pest : data.alive().values()) {
@@ -155,7 +202,10 @@ public final class PestMenu {
         int rows = Math.min(6, Math.max(1, (shown + 8) / 9) + 1);
         MenuBuilder builder = Menu.builder(rows).setTitle(Text.legacy(string("log.title")));
         boolean[][] used = new boolean[rows + 1][10];
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return;
+        }
         PestStore.Data data = service.store().get(owner);
         for (int i = 0; i < shown; i++) {
             PestType type = all.get(i);
@@ -198,7 +248,7 @@ public final class PestMenu {
             return;
         }
         var slot = Slot.builder((player, shown) -> ItemSpec.build(section(key), fallback,
-                service.statPlaceholders(player.getUniqueId())));
+                service.statPlaceholders(GardenOwners.of(player))));
         if (click != null) {
             slot = slot.onLeftClick((event, s, clicked) -> click.accept((Player) event.getWhoClicked()));
         }

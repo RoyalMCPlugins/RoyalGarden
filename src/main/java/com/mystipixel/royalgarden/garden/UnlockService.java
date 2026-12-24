@@ -1,10 +1,11 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.config.Durations;
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.config.Placeholders;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -13,6 +14,7 @@ import org.bukkit.permissions.PermissionAttachmentInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.logging.Logger;
 
 /**
@@ -26,7 +28,7 @@ import java.util.logging.Logger;
  *       plot already bought.</li>
  * </ol>
  *
- * <p>Costs go through the host's {@link CurrencyService}, so every host currency works here.
+ * <p>Costs go through {@link Purchases}, so every host currency works here.
  */
 public final class UnlockService {
 
@@ -52,12 +54,21 @@ public final class UnlockService {
 
     private final GardenConfig config;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private final GardenWorlds worlds;
     private final Logger logger;
     private Levels levels;
 
-    public UnlockService(GardenConfig config, Messages messages, CurrencyService currency,
+    // a first click on a plot, waiting for the second
+    private record Armed(UUID garden, int px, int pz, Cost cost, long until) {
+        boolean matches(UUID garden, int px, int pz, Cost cost) {
+            return this.garden.equals(garden) && this.px == px && this.pz == pz && this.cost.equals(cost);
+        }
+    }
+
+    private final Map<UUID, Armed> armed = new java.util.HashMap<>();
+
+    public UnlockService(GardenConfig config, Messages messages, Purchases currency,
                          GardenWorlds worlds, Logger logger) {
         this.config = config;
         this.messages = messages;
@@ -75,8 +86,11 @@ public final class UnlockService {
         if (levels == null || terms.gardenLevel() <= 0) {
             return 0;
         }
-        return levels.level(player.getUniqueId()) < terms.gardenLevel() ? terms.gardenLevel() : 0;
+        return levels.level(GardenOwners.of(player)) < terms.gardenLevel() ? terms.gardenLevel() : 0;
     }
+
+    // bad cost-scaling values already logged; terms() runs on every menu draw
+    private final java.util.Set<Double> warnedScaling = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** {@code purchase} counts from 1. */
     public Terms terms(int px, int pz, int purchase) {
@@ -92,8 +106,17 @@ public final class UnlockService {
         } else {
             Cost base = GardenConfig.parseCost(fallback, "cost", logger);
             double scaling = fallback == null ? 1.0 : fallback.getDouble("cost-scaling", 1.0);
+            if (!(scaling > 0)) {
+                // 0 or negative would make every plot after the first free or negative-priced
+                if (warnedScaling.add(scaling)) {
+                    logger.warning("config.yml unlock.default.cost-scaling must be above 0 (got " + scaling
+                            + "); using 1 until it is fixed.");
+                }
+                scaling = 1.0;
+            }
             double amount = base.amount() * Math.pow(scaling, Math.max(0, purchase - 1));
-            cost = new Cost(base.currency(), Math.round(amount * 100.0) / 100.0);
+            cost = GardenConfig.isUnavailable(base) || !Double.isFinite(amount) ? GardenConfig.UNAVAILABLE
+                    : new Cost(base.currency(), Math.round(amount * 100.0) / 100.0);
         }
 
         ConfigurationSection levelFrom = firstWith("garden-level", byPlot, byCount, fallback);
@@ -146,7 +169,8 @@ public final class UnlockService {
     }
 
     public String display(Cost cost) {
-        return cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
+        return com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
     /**
@@ -190,7 +214,11 @@ public final class UnlockService {
      * checked before money moves, and the charge is refunded if the unlock then fails.
      */
     public boolean attempt(Player player, int px, int pz) {
-        GardenState state = worlds.state(player.getUniqueId());
+        UUID garden = GardenOwners.ofOrTell(player);
+        if (garden == null) {
+            return false;
+        }
+        GardenState state = worlds.state(garden);
         String plot = GardenLayout.plotName(px, pz);
         if (state.readOnly()) {
             messages.send(player, "garden-unreadable");
@@ -212,7 +240,7 @@ public final class UnlockService {
         int purchase = state.purchasedCount() + 1;
         Terms terms = terms(px, pz, purchase);
         if (levels != null && terms.gardenLevel() > 0) {
-            int level = levels.level(player.getUniqueId());
+            int level = levels.level(garden);
             if (level < terms.gardenLevel()) {
                 messages.send(player, "unlock-garden-level", "%plot%", plot,
                         "%required%", String.valueOf(terms.gardenLevel()), "%level%", String.valueOf(level));
@@ -229,17 +257,33 @@ public final class UnlockService {
         }
 
         Cost cost = terms.cost();
+        if (GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "unlock-cannot-afford", "%plot%", plot, "%cost%", display(cost));
             return false;
         }
-        if (!currency.charge(player, cost)) {
+        long confirm = config.unlockConfirmMillis();
+        if (confirm > 0 && !cost.isFree()) {
+            long now = System.currentTimeMillis();
+            Armed first = armed.remove(player.getUniqueId());
+            if (first == null || !first.matches(garden, px, pz, cost) || now > first.until()) {
+                armed.values().removeIf(old -> now > old.until());
+                armed.put(player.getUniqueId(), new Armed(garden, px, pz, cost, now + confirm));
+                messages.send(player, "unlock-confirm", "%plot%", plot, "%cost%", display(cost),
+                        "%time%", Durations.format(confirm));
+                return false;
+            }
+        }
+        if (!currency.charge(player, cost, Purchases.Kind.PLOT, plot)) {
             messages.send(player, "payment-failed");
             return false;
         }
-        if (!worlds.unlock(player.getUniqueId(), px, pz)) {
+        if (!worlds.unlock(garden, px, pz)) {
             // every rule was checked above, so this is the save failing (logged); the plot stays locked
-            currency.refund(player, cost);
+            currency.refund(player, cost, Purchases.Kind.PLOT, plot);
             messages.send(player, "save-failed-refunded");
             return false;
         }
@@ -262,6 +306,7 @@ public final class UnlockService {
         if (levels != null) {
             levels.unlocked(player, purchase);
         }
+        GardenTriggers.plotUnlocked(player, garden, plot, state.purchasedCount());
         return true;
     }
 

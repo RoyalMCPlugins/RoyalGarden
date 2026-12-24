@@ -190,13 +190,27 @@ public final class GardenBuilder {
     }
 
     /**
-     * Judged by the bedrock floor under the plot's centre: every generated form lays it, while the surface
-     * is legitimately air on a bedrock slab. The world is the authority, not a separate flag.
+     * The first x-row that was never generated, or the plot size if there is none. Rows are laid in order, so a
+     * server stopped part-way leaves the rest of the plot void, and only those rows are missing. Judged by the
+     * bedrock floor: every generated form lays it, while the surface is legitimately air on a bedrock slab. The
+     * world is the authority, not a separate flag.
      */
-    public static boolean isGenerated(World world, int px, int pz) {
-        int half = GardenLayout.plotSize() / 2;
-        return !world.getBlockAt(GardenLayout.plotMin(px) + half, GardenLayout.floorY(),
-                GardenLayout.plotMin(pz) + half).getType().isAir();
+    public static int firstMissingRow(World world, int px, int pz) {
+        int row = GardenLayout.plotSize();
+        while (row > 0 && isBlank(world, px, pz, row - 1)) {
+            row--;
+        }
+        return row;
+    }
+
+    private static boolean isBlank(World world, int px, int pz, int row) {
+        int x = GardenLayout.plotMin(px) + row;
+        for (int z = GardenLayout.plotMin(pz); z <= GardenLayout.plotMax(pz); z++) {
+            if (!world.getBlockAt(x, GardenLayout.floorY(), z).getType().isAir()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

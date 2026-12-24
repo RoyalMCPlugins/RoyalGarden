@@ -1,12 +1,13 @@
 package com.mystipixel.royalgarden.level;
 
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
@@ -45,6 +46,9 @@ public final class GardenLevels {
     }
 
     public int levelOf(GardenState state) {
+        if (!config.isUsable()) {
+            return Math.max(1, state.levelPaid());     // levels.yml is broken: what they are known to have reached
+        }
         return config.enabled() ? config.levelOf(state.xp()) : config.maxLevel();
     }
 
@@ -66,17 +70,31 @@ public final class GardenLevels {
         if (state.readOnly()) {
             return;
         }
-        int before = config.levelOf(state.xp());
+        if (!config.isUsable()) {
+            // counted now; the levels are paid once the file is fixed
+            if (state.levelPaid() == 0 && state.xp() == 0) {
+                state.setLevelPaid(1);
+            }
+            state.setXp(state.xp() + amount);
+            gardens.saveLater(state);
+            return;
+        }
+        int paid = state.levelPaid() > 0 ? state.levelPaid() : config.levelOf(state.xp());
         state.setXp(state.xp() + amount);
-        gardens.saveLater(state);
         int after = config.levelOf(state.xp());
+        state.setLevelPaid(Math.max(paid, after));
+        if (after > paid) {
+            gardens.save(state);                       // on disk before it is paid, so a crash cannot pay it twice
+        } else {
+            gardens.saveLater(state);
+        }
 
-        Player online = Bukkit.getPlayer(owner);
+        Player online = GardenOwners.onlineOwner(owner);
         if (online != null && reason != null && config.announceXpGains()) {
             messages.actionBar(online, "level-xp-gained", append(placeholders(owner),
                     "%amount%", String.format("%,d", amount), "%reason%", messages.raw(reason)));
         }
-        for (int level = before + 1; level <= after; level++) {
+        for (int level = paid + 1; level <= after; level++) {
             reach(owner, level);
         }
     }
@@ -87,16 +105,37 @@ public final class GardenLevels {
         if (state.readOnly()) {
             return;
         }
+        int before = config.levelOf(state.xp());
         state.setXp(xp);
+        if (config.isUsable()) {
+            int after = config.levelOf(state.xp());
+            // taking levels away lets them be earned again; otherwise what was paid stays paid
+            state.setLevelPaid(after < before ? after : Math.max(state.levelPaid(), after));
+        }
         gardens.save(state);
     }
 
+    /**
+     * Notes what a Garden from before levels were recorded has been paid, as its player arrives, so a curve
+     * changed later is measured against it.
+     */
+    public void arrived(UUID owner) {
+        if (!config.isUsable() || !config.enabled()) {
+            return;
+        }
+        GardenState state = gardens.state(owner);
+        if (state.levelPaid() == 0 && state.xp() > 0 && !state.readOnly()) {
+            state.setLevelPaid(config.levelOf(state.xp()));
+            gardens.saveLater(state);
+        }
+    }
+
     private void reach(UUID owner, int level) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
-        String name = player.getName() == null ? owner.toString() : player.getName();
-        String[] placeholders = append(placeholders(owner), "%player%", name, "%uuid%", owner.toString(),
+        UUID playerId = GardenOwners.playerOf(owner);
+        String[] placeholders = append(placeholders(owner), "%player%", GardenOwners.nameOf(owner), "%uuid%",
+                playerId.toString(),
                 "%reached%", String.valueOf(level), "%reached_roman%", Tiers.roman(level));
-        Player online = player.getPlayer();
+        Player online = Bukkit.getPlayer(playerId);
         if (online != null) {
             messages.send(online, "level-up", placeholders);
             String sound = config.levelUpSound();
@@ -127,6 +166,9 @@ public final class GardenLevels {
             for (String line : lines) {
                 online.sendMessage(Text.color(Messages.fill(line, placeholders)));
             }
+            if (online.equals(GardenOwners.onlineOwner(owner))) {      // not while on another profile
+                GardenTriggers.levelUp(online, owner, level);
+            }
         }
     }
 
@@ -136,7 +178,6 @@ public final class GardenLevels {
         long next = config.nextThreshold(level);
         long start = config.levelStart(level);
         double fraction = next < 0 ? 1.0 : (double) (xp - start) / Math.max(1, next - start);
-        ConfigurationSection bar = config.progressBar();
         return new String[]{
                 "%level%", String.valueOf(level),
                 "%level_roman%", Tiers.roman(level),
@@ -145,10 +186,7 @@ public final class GardenLevels {
                 "%next%", next < 0 ? messages.raw("level-maxed") : String.format("%,d", next),
                 "%remaining%", next < 0 ? "0" : String.format("%,d", next - xp),
                 "%percent%", String.valueOf((int) Math.floor(fraction * 100)),
-                "%bar%", Tiers.bar(fraction,
-                        bar == null ? 20 : bar.getInt("length", 20),
-                        bar.getString("filled"),
-                        bar.getString("empty"))};
+                "%bar%", config.bar(fraction)};
     }
 
     private static String[] append(String[] base, String... more) {

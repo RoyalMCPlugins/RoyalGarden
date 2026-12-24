@@ -1,14 +1,15 @@
 package com.mystipixel.royalgarden.garden;
 
 import com.mystipixel.royalgarden.config.GardenConfig;
-import com.mystipixel.royalskyblock.world.IslandWorldService;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -20,8 +21,11 @@ import java.util.logging.Logger;
  */
 public final class BuildQueue {
 
-    /** {@code UNLOADED}: the world went away under the job (the host unloads an empty Garden). */
-    public enum Outcome { DONE, UNLOADED, FAILED }
+    /**
+     * {@code UNLOADED}: the world went away under the job (an empty Garden is unloaded). {@code CANCELLED}: the
+     * Garden is being reset or deleted.
+     */
+    public enum Outcome { DONE, UNLOADED, FAILED, CANCELLED }
 
     public static final class Job {
         private final String world;
@@ -81,6 +85,12 @@ public final class BuildQueue {
             this.whenDone = whenDone;
         }
 
+        /** Continues a plot whose rows before this one are already there. */
+        Job from(int firstRow) {
+            this.row = firstRow;
+            return this;
+        }
+
         boolean covers(String worldName, int x, int z) {
             return world.equals(worldName) && px == x && pz == z;
         }
@@ -88,17 +98,21 @@ public final class BuildQueue {
 
     private final Plugin plugin;
     private final GardenConfig config;
-    private final IslandWorldService worlds;
+    private Consumer<String> saver = world -> { };
     private final Logger logger;
     private final Deque<Job> jobs = new ArrayDeque<>();
     private BukkitTask task;
     private long tick;
 
-    public BuildQueue(Plugin plugin, GardenConfig config, IslandWorldService worlds, Logger logger) {
+    public BuildQueue(Plugin plugin, GardenConfig config, Logger logger) {
         this.plugin = plugin;
         this.config = config;
-        this.worlds = worlds;
         this.logger = logger;
+    }
+
+    /** Saves a Garden's world once its last queued plot is done. */
+    public void setSaver(Consumer<String> saver) {
+        this.saver = saver == null ? world -> { } : saver;
     }
 
     /** Main thread only. */
@@ -109,7 +123,6 @@ public final class BuildQueue {
         }
     }
 
-    /** Queued or being written right now. */
     /** Start the timer again if jobs are waiting, after a host reload cancelled it. Main thread. */
     public void resume() {
         if (!jobs.isEmpty() && (task == null || task.isCancelled())) {
@@ -117,6 +130,7 @@ public final class BuildQueue {
         }
     }
 
+    /** Queued or being written right now. */
     public boolean isBuilding(String world, int px, int pz) {
         for (Job job : jobs) {
             if (job.covers(world, px, pz)) {
@@ -145,9 +159,13 @@ public final class BuildQueue {
         return false;
     }
 
-    /** Drops every queued job for one world without calling back, for a Garden being deleted. */
+    /** Drops every queued job for one world, each told {@link Outcome#CANCELLED}. For a Garden being deleted. */
     public void cancel(String world) {
-        jobs.removeIf(job -> job.world.equals(world));
+        List<Job> dropped = new ArrayList<>();
+        jobs.removeIf(job -> job.world.equals(world) && dropped.add(job));
+        for (Job job : dropped) {
+            finish(job, Outcome.CANCELLED);
+        }
     }
 
     /**
@@ -233,7 +251,7 @@ public final class BuildQueue {
 
     private void finish(Job job, Outcome outcome) {
         if (outcome == Outcome.DONE && !isBuilding(job.world)) {
-            worlds.saveIsland(job.world);             // once per Garden, when its last plot is done
+            saver.accept(job.world);                  // once per Garden, when its last plot is done
         }
         if (job.whenDone != null) {
             try {

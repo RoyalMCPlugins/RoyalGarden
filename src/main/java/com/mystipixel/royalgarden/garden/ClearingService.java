@@ -5,7 +5,6 @@ import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -17,7 +16,6 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.LeavesDecayEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -48,6 +46,7 @@ public final class ClearingService implements Listener {
     // world name + "/" + plot name
     private final Set<String> verified = new HashSet<>();
     private BukkitTask saver;
+    private BukkitTask checker;
     private Overgrowth.Settings materialsFor;
     private Set<Material> materials = Set.of();
 
@@ -62,6 +61,9 @@ public final class ClearingService implements Listener {
         if (saver == null || saver.isCancelled()) {   // a host reload cancels every task it owns
             saver = Bukkit.getScheduler().runTaskTimer(plugin, this::flush, SAVE_TICKS, SAVE_TICKS);
         }
+        if (checker == null || checker.isCancelled()) {
+            checker = Bukkit.getScheduler().runTaskTimer(plugin, this::checkNext, 20L, 20L);
+        }
     }
 
     /** Saves what is outstanding. */
@@ -70,12 +72,44 @@ public final class ClearingService implements Listener {
             saver.cancel();
             saver = null;
         }
+        if (checker != null) {
+            checker.cancel();
+            checker = null;
+        }
         flush();
+    }
+
+    // Counts the debris of a plot being cleared once, when its owner first stands on it after a load: a crash
+    // can leave a plot recorded as overgrown with less debris on it than that, or none, and nothing left to
+    // break would mean a plot that can never be cleared. One plot a second, as a count reads the whole plot.
+    private void checkNext() {
+        if (!config.clearing().enabled()) {
+            return;
+        }
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            World world = player.getWorld();
+            if (!GardenOwners.owns(player, world)) {
+                continue;
+            }
+            int px = GardenLayout.plotAt(player.getLocation().getBlockX());
+            int pz = GardenLayout.plotAt(player.getLocation().getBlockZ());
+            GardenState state = worlds.stateOf(world);
+            if (state == null || state.readOnly() || !GardenLayout.inGrid(px, pz) || !state.isClearing(px, pz)
+                    || worlds.isBuilding(world, px, pz)
+                    || !verified.add(world.getName() + "/" + GardenLayout.plotName(px, pz))) {
+                continue;
+            }
+            recount(world, state, px, pz);
+            if (state.clearingPercent(px, pz) >= required()) {
+                finish(state, px, pz, player);
+            }
+            return;
+        }
     }
 
     private void flush() {
         for (UUID owner : dirty) {
-            worlds.save(worlds.state(owner));
+            worlds.saveLater(worlds.state(owner));
         }
         dirty.clear();
     }
@@ -95,7 +129,12 @@ public final class ClearingService implements Listener {
 
     /** Above the ground and of a material debris is made of. */
     public boolean isDebris(Block block) {
-        return block.getY() > GardenLayout.groundY() && debrisMaterials().contains(block.getType());
+        return block.getY() > GardenLayout.groundY() && isDebris(worlds.stateOf(block.getWorld()), block.getType());
+    }
+
+    // of a type debris is grown from now, or was grown from in this Garden before the config changed
+    private boolean isDebris(GardenState state, Material type) {
+        return debrisMaterials().contains(type) || state != null && state.debrisTypes().contains(type.name());
     }
 
     private Set<Material> debrisMaterials() {
@@ -162,9 +201,7 @@ public final class ClearingService implements Listener {
     }
 
     // a Garden that is not loaded has nothing being cleared, so its state can go until it is needed again
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        UUID owner = event.getPlayer().getUniqueId();
+    public void left(UUID owner) {
         if (!dirty.contains(owner)) {
             worlds.forget(owner);
         }
@@ -203,7 +240,7 @@ public final class ClearingService implements Listener {
         state.setClearingDone(px, pz, state.clearingDone(px, pz) + 1);
         dirty.add(owner);
 
-        Player owning = Bukkit.getPlayer(owner);
+        Player owning = GardenOwners.onlineOwner(owner);
         if (state.clearingPercent(px, pz) >= required()) {
             finish(state, px, pz, owning);
             return;
@@ -219,7 +256,14 @@ public final class ClearingService implements Listener {
      * plot per load; the owner is standing in it, so its chunks are loaded.
      */
     public void recount(World world, GardenState state, int px, int pz) {
-        Set<Material> debris = debrisMaterials();
+        Set<Material> debris = java.util.EnumSet.noneOf(Material.class);
+        debris.addAll(debrisMaterials());
+        for (String type : state.debrisTypes()) {
+            Material material = Material.getMaterial(type);
+            if (material != null) {
+                debris.add(material);
+            }
+        }
         int minX = GardenLayout.plotMin(px);
         int minZ = GardenLayout.plotMin(pz);
         int bottom = GardenLayout.groundY() + 1;
@@ -250,9 +294,8 @@ public final class ClearingService implements Listener {
         worlds.save(state);
         dirty.remove(state.owner());
         String plot = GardenLayout.plotName(px, pz);
-        OfflinePlayer who = Bukkit.getOfflinePlayer(state.owner());
-        String[] placeholders = {"%player%", who.getName() == null ? state.owner().toString() : who.getName(),
-                "%uuid%", state.owner().toString(), "%plot%", plot};
+        String[] placeholders = {"%player%", GardenOwners.nameOf(state.owner()),
+                "%uuid%", GardenOwners.playerOf(state.owner()).toString(), "%plot%", plot};
         Overgrowth.Settings settings = config.clearing();
         for (String command : settings.rewardCommands()) {
             String line = Messages.fill(command, placeholders);

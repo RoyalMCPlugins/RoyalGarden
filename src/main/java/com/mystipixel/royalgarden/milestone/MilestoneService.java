@@ -1,6 +1,8 @@
 package com.mystipixel.royalgarden.milestone;
 
+import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -53,11 +55,18 @@ public final class MilestoneService {
         if (amount <= 0 || !config.enabled()) {
             return;
         }
-        UUID id = player.getUniqueId();
+        UUID id = GardenOwners.of(player);
+        if (id == null) {
+            return;                                    // their profile is still loading
+        }
         long before = store.total(id, crop.id());
         long after = store.add(id, crop.id(), amount);
-        int tierBefore = crop.tierOf(before);
+        int tierBefore = store.paidTier(id, crop.id(), crop.tierOf(before));
         int tierAfter = crop.tierOf(after);
+        store.setPaidTier(id, crop.id(), Math.max(tierBefore, tierAfter));
+        if (tierAfter > tierBefore) {
+            store.save(id);                            // on its way to disk before it is paid
+        }
         for (int tier = tierBefore + 1; tier <= tierAfter; tier++) {
             reach(player, crop, tier, after);
         }
@@ -68,6 +77,29 @@ public final class MilestoneService {
             if (tierAfter > tierBefore || last == null || now - last >= ACTION_BAR_EVERY_MILLIS) {
                 lastActionBar.put(id, now);
                 messages.actionBar(player, "milestone-progress", placeholders(crop, tierAfter, after));
+            }
+        }
+    }
+
+    /** Sets a crop's total and pays nothing. Taking tiers away lets them be earned again. */
+    public void correct(UUID garden, MilestoneCrop crop, long amount) {
+        int before = crop.tierOf(store.total(garden, crop.id()));
+        int paid = store.paidTier(garden, crop.id(), before);
+        store.set(garden, crop.id(), amount);
+        int after = crop.tierOf(store.total(garden, crop.id()));
+        store.setPaidTier(garden, crop.id(), after < before ? after : Math.max(paid, after));
+        store.save(garden);
+    }
+
+    /** Notes the tiers a Garden from before they were recorded has been paid, as its player arrives. */
+    public void arrived(UUID garden) {
+        if (!config.enabled()) {
+            return;
+        }
+        for (MilestoneCrop crop : config.crops()) {
+            long total = store.total(garden, crop.id());
+            if (total > 0) {
+                store.setPaidTier(garden, crop.id(), store.paidTier(garden, crop.id(), crop.tierOf(total)));
             }
         }
     }
@@ -111,6 +143,10 @@ public final class MilestoneService {
             player.sendMessage(Text.color(Messages.fill(line, withPlayer)));
         }
         tierListener.reached(player, crop, tier);
+        UUID garden = GardenOwners.of(player);
+        if (garden != null) {
+            GardenTriggers.milestone(player, garden, crop.id(), tier);
+        }
     }
 
     public String[] placeholders(MilestoneCrop crop, int tier, long total) {

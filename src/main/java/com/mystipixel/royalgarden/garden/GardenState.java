@@ -1,5 +1,7 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalskyblock.currency.Cost;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -20,6 +22,10 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GardenState {
 
+    /** Money for a rebuild, and the profile that paid it; {@code profile} is null if that was not known. */
+    public record Owed(UUID profile, Cost cost) {
+    }
+
     private final UUID owner;
     // kept in unlock order; iterate it only while holding its lock (see plots())
     private final Set<Integer> unlocked = Collections.synchronizedSet(new LinkedHashSet<>());
@@ -28,10 +34,16 @@ public final class GardenState {
     private final Map<Integer, String> pending = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> overgrowth = new ConcurrentHashMap<>();
     private final Map<Integer, int[]> clearing = new ConcurrentHashMap<>();
+    // what a player paid for a rebuild that has not finished, and what is owed for ones that never will
+    private final Map<Integer, Owed> paid = new ConcurrentHashMap<>();
+    private final List<Owed> owed = Collections.synchronizedList(new ArrayList<>());
+    private final Set<String> debrisTypes = ConcurrentHashMap.newKeySet();
     private boolean legacyWallsCleared;
     private int barnVersion = 1;
     private String farmhouse;
     private long xp;
+    private int levelPaid;
+    private volatile String access;
     private boolean readOnly;
 
     public GardenState(UUID owner) {
@@ -162,6 +174,66 @@ public final class GardenState {
         return out;
     }
 
+    /** What was paid for the rebuild under way on this plot; null for nothing. */
+    public void setPaid(int px, int pz, Owed payment) {
+        if (payment == null || payment.cost().isFree()) {
+            paid.remove(key(px, pz));
+        } else {
+            paid.put(key(px, pz), payment);
+        }
+    }
+
+    /**
+     * The rebuild on this plot will never finish: what was paid for it is owed, and the plot may be rebuilt
+     * again at once. Returns whether anything was paid.
+     */
+    public boolean owePaid(int px, int pz) {
+        Owed payment = paid.remove(key(px, pz));
+        if (payment == null) {
+            return false;
+        }
+        owed.add(payment);
+        lastApplied.remove(key(px, pz));
+        return true;
+    }
+
+    public List<Owed> owed() {
+        synchronized (owed) {
+            return List.copyOf(owed);
+        }
+    }
+
+    /** What is owed, and what was paid for rebuilds still under way. */
+    public List<Owed> everythingOwed() {
+        List<Owed> all = new ArrayList<>(owed());
+        all.addAll(paid.values());
+        return all;
+    }
+
+    public void setOwed(List<Owed> payments) {
+        synchronized (owed) {
+            owed.clear();
+            owed.addAll(payments);
+        }
+    }
+
+    Map<Integer, Owed> paidByKey() {
+        return paid;
+    }
+
+    /**
+     * Every block type debris was ever grown from here, so a type taken out of the config later still counts as
+     * debris where it already stands.
+     */
+    public Set<String> debrisTypes() {
+        return debrisTypes;
+    }
+
+    /** Whether any plot has debris on it. */
+    public boolean hasDebris() {
+        return !overgrowth.isEmpty() || !clearing.isEmpty();
+    }
+
     /** Whether a locked plot has had its debris generated. */
     public boolean isOvergrown(int px, int pz) {
         return overgrowth.containsKey(key(px, pz));
@@ -246,6 +318,24 @@ public final class GardenState {
 
     public void setXp(long xp) {
         this.xp = Math.max(0, xp);
+    }
+
+    /** Who may visit, as its owner set it; null if they never did. See {@link GardenVisits.Access}. */
+    public String access() {
+        return access;
+    }
+
+    public void setAccess(String access) {
+        this.access = access;
+    }
+
+    /** The highest level paid for, so a changed level curve pays none twice and skips none; 0 if not recorded yet. */
+    public int levelPaid() {
+        return levelPaid;
+    }
+
+    public void setLevelPaid(int level) {
+        this.levelPaid = Math.max(0, level);
     }
 
     /** Which {@link GardenBuilder#BARN_VERSION} this Garden's barn was built or last renovated to. */

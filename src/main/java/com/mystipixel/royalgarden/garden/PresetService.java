@@ -4,14 +4,15 @@ import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
-import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.logging.Logger;
 
 /**
  * Choosing a preset for a plot from the desk. Applying one is destructive and, in a contest, valuable,
@@ -29,17 +30,20 @@ public final class PresetService {
 
     private final GardenConfig config;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private final GardenWorlds worlds;
+    private final Logger logger;
     private final Map<UUID, Armed> armed = new HashMap<>();
     private java.util.function.ToIntFunction<UUID> levels;
     private ClearingService clearing;
 
-    public PresetService(GardenConfig config, Messages messages, CurrencyService currency, GardenWorlds worlds) {
+    public PresetService(GardenConfig config, Messages messages, Purchases currency, GardenWorlds worlds,
+                         Logger logger) {
         this.config = config;
         this.messages = messages;
         this.currency = currency;
         this.worlds = worlds;
+        this.logger = logger;
     }
 
     /** Refuse presets on plots that still have debris to clear. */
@@ -63,7 +67,7 @@ public final class PresetService {
 
     /** The highest possible level when levels are not set up. */
     public int level(Player player) {
-        return levels == null ? Integer.MAX_VALUE : levels.applyAsInt(player.getUniqueId());
+        return levels == null ? Integer.MAX_VALUE : levels.applyAsInt(GardenOwners.of(player));
     }
 
     /** The preset's own, or the configured default. */
@@ -84,7 +88,8 @@ public final class PresetService {
     }
 
     public String display(Cost cost) {
-        return cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
+        return com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
     /**
@@ -100,11 +105,15 @@ public final class PresetService {
             return false;
         }
         World world = player.getWorld();
-        if (!player.getUniqueId().equals(GardenWorlds.ownerOf(world))) {
+        UUID garden = GardenOwners.ofOrTell(player);
+        if (garden == null) {
+            return false;
+        }
+        if (!garden.equals(GardenWorlds.ownerOf(world))) {
             messages.send(player, "presets-go-to-garden");
             return false;
         }
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(garden);
         if (state.readOnly()) {
             messages.send(player, "garden-unreadable");
             return false;
@@ -135,6 +144,11 @@ public final class PresetService {
             return false;
         }
 
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(entry.cost())) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
+
         long now = System.currentTimeMillis();
         Armed pending = armed.get(player.getUniqueId());
         boolean confirmed = pending != null && pending.px() == px && pending.pz() == pz
@@ -152,35 +166,61 @@ public final class PresetService {
             messages.send(player, "presets-cannot-afford", "%preset%", name, "%cost%", display(cost));
             return false;
         }
-        if (!currency.charge(player, cost)) {
+        if (!currency.charge(player, cost, Purchases.Kind.PRESET, entry.id())) {
             messages.send(player, "payment-failed");
             return false;
         }
-        UUID payer = player.getUniqueId();
-        long previous = worlds.state(payer).lastApplied(px, pz);
-        Runnable refundOnFailure = () -> {
-            Player online = Bukkit.getPlayer(payer);
-            // Vault and the give command go by UUID and name, so the Player from the click still works offline
-            currency.refund(online != null ? online : player, cost);
-            // nothing was built, so the plot's cooldown goes back to what it was
-            GardenState after = worlds.state(payer);
-            if (after != null && after.lastApplied(px, pz) == now) {
-                after.setLastApplied(px, pz, previous);
-                worlds.saveLater(after);
-            }
-            if (online != null) {
-                messages.send(online, "presets-build-failed", "%preset%", name, "%plot%", plot);
-            }
-        };
-        if (!worlds.rebuild(world, px, pz, entry.id(), true, refundOnFailure)) {
-            currency.refund(player, cost);
+        if (!worlds.rebuild(world, px, pz, entry.id(), true, cost)) {
+            currency.refund(player, cost, Purchases.Kind.PRESET, entry.id());
             messages.send(player, "presets-failed", "%preset%", name);
             return false;
         }
-        GardenState fresh = worlds.state(player.getUniqueId());
+        GardenState fresh = worlds.state(garden);
         fresh.setLastApplied(px, pz, now);
         worlds.save(fresh);
         messages.send(player, "presets-applying", "%preset%", name, "%plot%", plot);
         return true;
+    }
+
+    /**
+     * Pays back what the player is owed for rebuilds that failed or could not be resumed, on the profile that
+     * paid. Taken off the Garden's file first, so a crash can never pay it twice.
+     */
+    public void settle(Player player, UUID garden) {
+        if (player == null || !garden.equals(GardenOwners.of(player))) {
+            return;                                    // paid when they are next on that Garden
+        }
+        GardenState state = worlds.state(garden);
+        if (state.owed().isEmpty() || state.readOnly()) {
+            return;
+        }
+        UUID profile = GardenOwners.profileOf(garden);
+        List<GardenState.Owed> pay = new ArrayList<>();
+        List<GardenState.Owed> keep = new ArrayList<>();
+        for (GardenState.Owed owed : state.owed()) {
+            if (!currency.isDefined(owed.cost().currency())) {
+                logger.warning(player.getName() + " is owed " + owed.cost().amount() + " " + owed.cost().currency()
+                        + " for a plot rebuild, but that currency is not set up any more; kept until it is.");
+                keep.add(owed);
+            } else if (owed.profile() == null || owed.profile().equals(profile)) {
+                pay.add(owed);
+            } else {
+                keep.add(owed);
+            }
+        }
+        if (pay.isEmpty()) {
+            return;
+        }
+        List<GardenState.Owed> before = state.owed();
+        state.setOwed(keep);
+        if (!worlds.save(state)) {
+            state.setOwed(before);
+            return;
+        }
+        for (GardenState.Owed owed : pay) {
+            // the Garden's file keeps what was paid, not for which preset
+            currency.refund(player, owed.cost(), Purchases.Kind.PRESET, null);
+            messages.send(player, "presets-refunded", "%cost%", currency.format(owed.cost()));
+        }
     }
 }

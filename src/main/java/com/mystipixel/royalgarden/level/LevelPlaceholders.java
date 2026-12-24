@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.level;
 
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
 import org.bukkit.OfflinePlayer;
 
@@ -33,14 +34,14 @@ public final class LevelPlaceholders {
                 if (!player.isOnline()) {
                     return "0";
                 }
-                if (!levels.config().enabled()) {
+                if (levels.config().isUsable() && !levels.config().enabled()) {
                     return String.valueOf(levels.config().maxLevel());
                 }
-                GardenState state = levels.peekState(player.getUniqueId());
+                GardenState state = levels.peekState(GardenOwners.peek(player));
                 return state != null ? String.valueOf(levels.levelOf(state)) : "0";
             }
             case "xp": {
-                GardenState state = player.isOnline() ? levels.peekState(player.getUniqueId()) : null;
+                GardenState state = player.isOnline() ? levels.peekState(GardenOwners.peek(player)) : null;
                 return state != null ? String.valueOf(state.xp()) : "0";
             }
             case "max_level":

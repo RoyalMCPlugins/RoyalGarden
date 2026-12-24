@@ -3,7 +3,7 @@
 The Garden — a personal farming area of unlockable plots — as an **eco extension of
 RoyalSkyblock** rather than a plugin of its own.
 
-Status: **Phase 1.** A player gets a Garden world of their own, built on first visit.
+Status: **Phase 1.** A player gets a Garden world of their own on each of their profiles, built on first visit.
 
 ---
 
@@ -100,8 +100,8 @@ name-based rather than island-based — hand it a name, get back a Bukkit `World
 ASP SlimeWorlds and the host's save-on-shutdown (RoyalSkyblock 2026.50 or later saves extension worlds
 too), and this extension never imports an ASP type. The host only unloads islands, so `GardenUnloader`
 unloads empty Gardens itself after `world.unload-grace-seconds` and saves occupied ones every
-`world.autosave-minutes`. Ownership needs no storage either: the world is named
-`garden_<uuid>`, so the name *is* the record.
+`world.autosave-minutes`. A Garden's world is named `garden_<garden id>`; whose Garden that is, is in
+`profile-gardens.yml` (see [One Garden per profile](#one-garden-per-profile)).
 
 Two things that fell out of building it:
 
@@ -158,7 +158,9 @@ reloaded with `/garden reload` (or RoyalSkyblock's own reload):
 | `presets.yml` | which captured presets players may choose, with name, icon, cost, cooldown and permission; and the default preset new Gardens generate from |
 
 Costs use RoyalSkyblock's own `currencies:` (Vault coins, EcoBits gems, any placeholder + command
-currency), written as `5000 coins`. Requirements are PlaceholderAPI placeholders with a minimum.
+currency), written as `5000 coins`. With [EconGuard](https://github.com/RoyalMCPlugins/EconGuard) installed,
+the coins spent on plots, presets, crop and Composter upgrades, sprays and traps show up in its ledger under
+the `garden` source, and so do refunds. It is optional and there is nothing to enable. Requirements are PlaceholderAPI placeholders with a minimum.
 Rewards are console commands and messages.
 
 **Buying plots** resolves each setting from the most specific layer: `unlock.by-plot.<A1…E5>`, then
@@ -171,6 +173,38 @@ Rewards from every matching layer are all given.
 entry in `presets.yml`. Players right-click a plot at the desk to choose one; it costs what the entry
 says, has a per-plot cooldown and needs a confirming second click. By default crops paste at age 0
 and melons/pumpkins are never pasted, so a preset is a planted farm rather than a free harvest.
+
+### One Garden per profile
+
+Every RoyalSkyblock profile has its own Garden, Ironman ones included: its plots, level, milestones, crop
+upgrades, Composter, visitors and pests. A coop shares the island, not the Garden, so each member has their
+own Garden on the coop profile. Switching profile switches Garden.
+
+**Everything is keyed by a Garden id**, not by the player: the world is `garden_<id>` and every data file is
+`<id>.yml`. `profile-gardens.yml` records which player and profile each id belongs to. Do not edit it while
+the server runs. If it cannot be read, Gardens stay closed rather than hand someone the wrong one.
+
+**Upgrading from one Garden per player.** On the first start every existing Garden, worlds and data, is copied
+to `backups/profile-gardens-<time>/` (turn that off with `profiles.backup-before-move: false`), and Gardens
+stay closed until the copy is done. Then, as each player next joins, their Garden goes to their **oldest
+profile that is not Ironman**, or the oldest one if all are; their other profiles start a new Garden. An old
+Garden keeps the player's UUID as its id, so nothing on disk is renamed or moved. To undo it, put the old jar
+back and delete `profile-gardens.yml`: every old Garden is where that version looks for it, with whatever was
+done in it since, and the copy is there for going back further.
+
+**Changing which profile has it.** `/garden profiles <player>` lists a player's Gardens and
+`/garden move <player> <from> <to>` gives one to another profile (they trade places if both have one). The
+player has to be online for profile names to be known; the start of a profile id works too. Any admin command
+that takes `<player>` means the Garden of the profile they are on, or were last on; `<player>:<profile>` picks
+another.
+
+**When a profile goes.** Deleting a profile deletes its Garden. With RoyalSkyblock newer than 2026.52.0, a
+player who leaves a coop with payout rules takes their Garden to the profile that is paid out, unless that one
+already has a Garden (then it is kept, unused); with forfeit rules it is deleted once what they left is claimed
+or expires. A copy of every deleted Garden stays in `deleted/` for `profiles.keep-deleted-days` (30).
+`profiles.delete-garden-with-profile: false` never deletes one.
+
+A visitor's **Bazaar** button is left out on profiles that may not trade there, such as Ironman.
 
 ### The farmhouse
 
@@ -238,7 +272,7 @@ Placeholders, for tab lists and scoreboards (online players only):
 
 ### Crop Milestones
 
-`milestones.yml` gives every player a lifetime total per crop, climbing through tiers. Each tier
+`milestones.yml` gives every Garden a lifetime total per crop, climbing through tiers. Each tier
 pays once, and rewards stack: `rewards.every-tier`, then `rewards.by-tier.<n>`, then the crop's own
 `every-tier` and `by-tier.<n>`. Tiers come from a growth curve (`first`, `growth`, `count`,
 `round-to`) or an explicit list of totals, either shared (`default-tiers`) or per crop.
@@ -296,7 +330,7 @@ offer: accept to hand the items over, or refuse to send them away.
 Serving pays the offer's Copper and Garden XP, then stacked rewards: `rewards.every-visit`,
 `rewards.first-visit` (the first time a player serves that visitor), `rewards.by-served.<n>` (their
 n-th visitor), the rarity's `rewards`, and the visitor's own. Served, refused, different visitors
-served and Copper earned are kept per player in `visitors/<uuid>.yml`.
+served and Copper earned are kept per Garden in `visitors/<garden id>.yml`.
 
 **Copper** is an EcoBits currency, paid by `copper.give-command` (default
 `ecobits givesilent %player% copper %amount%`). **SkyMart** — the Copper shop — is an EcoShop shop;
@@ -351,7 +385,7 @@ and skill XP come from libreforge and EcoSkills, and stack with whatever EcoSkil
 
 Any crop can have its own `costs`, `effects`, `conditions` and `value-per-level` under `crops.<id>`, or
 be left out with `enabled: false`. Buying a level pays Garden XP (`garden-xp`) and stacked rewards
-(`rewards.every-level`, `rewards.by-level.<n>`). Levels are per player, like milestones, so
+(`rewards.every-level`, `rewards.by-level.<n>`). Levels are kept apart from the plots, like milestones, so
 `/garden reset` keeps them. Note: libreforge's `multiply_drops.prevent-duplication` skips solid
 blocks such as pumpkins unless they are on its whitelist.
 
@@ -387,9 +421,9 @@ Composter.
 storage) and `cost-reduction` (-% matter and fuel per Compost). Each has its own `costs` (one per
 level), `per-level` and icons. They are properties of the machine rather than player buffs, so they
 are plain numbers here rather than libreforge effects. Buying one pays `garden-xp.upgrade` and
-`rewards.upgrade`. A Composter belongs to the player, like crop upgrades, so `/garden reset` keeps it.
+`rewards.upgrade`. `/garden reset` keeps the Composter, like crop upgrades.
 
-Data is in `composter/<uuid>.yml`, written on every change. Placeholders:
+Data is in `composter/<garden id>.yml`, written on every change. Placeholders:
 `%royalgarden_composter_matter%`, `_fuel`, `_stored`, `_next` (time to the next Compost, blank while
 stopped), `_matter_cap`, `_fuel_cap`, `_made` and `%royalgarden_composter_<upgrade>_level%`
 (`speed`, `multi_drop`, `matter_cap`, `fuel_cap`, `cost_reduction`). They are projected to the
@@ -415,7 +449,7 @@ pests: `pest_fly`, `pest_mite`, `pest_beetle` and `pest_rat`. EcoMobs spawns wit
 which `world.allowed-spawn-reasons` keeps, and its tag spares them from the vanilla-mob sweep.
 
 Pests never leave their plot: every `confine.check-every-seconds`, one found outside it is put back where
-it appeared. The Garden keeps its own record of its pests in `pests/<uuid>.yml`, so counts hold while a
+it appeared. The Garden keeps its own record of its pests in `pests/<garden id>.yml`, so counts hold while a
 plot's chunks, or the whole Garden, are unloaded. As a chunk's entities load, a pest with no record is
 taken back in if there is room and removed if not (or if it predates a clear, or its plot is locked),
 and a known one is removed if the caps were lowered below what its plot holds.
@@ -439,11 +473,42 @@ The **Pests** button on the desk and `/garden pests` show the board with each pl
 plot with pests takes you there (`menu.locate-teleport`). The **Pest Log** (`/garden pests log`) lists
 every kind of pest and how many you have killed. `/garden reset` clears a Garden's pests.
 
+**Sprays and traps** (`spray:` and `trap:` in `pests.yml`, both off until enabled) are bought per plot on the
+Pests page: right-click to spray, which keeps pests off the plot for `lasts`; shift-right-click to set a trap,
+which catches the next `catches` pests for `reward-percent` of their Copper and Garden XP.
+A `pests.yml` from 2026.50.2 or earlier has neither section, and your file is never rewritten: copy both from
+the shipped `pests.yml`, `cost` included. Without a `cost` they show as not for sale.
+
 Placeholders: `%royalgarden_pests_alive%`, `_infested` (plots), `_killed`,
 `%royalgarden_pests_<pest>_killed%` and `%royalgarden_pests_plot_<plot>%` (pests on that plot of the
 player's Garden). Admins: `/garden pests <player> spawn [pest|random] [plot]` (off the cooldown and chance
 but within the caps; the Garden must be loaded), `clear`, `stats` and `reset-stats`. The console can run
 it too.
+
+### Visiting other Gardens
+
+With `visiting.enabled: true` in `config.yml`, players run `/garden visit <player>` to look around the Garden of
+an online player, and `/garden access private|coop|public` to choose who may visit theirs (`coop`: members of the
+coop profile it is on). Gardens whose owner has not chosen use `visiting.default-access`, which ships as
+`private`. Visitors cannot build, take, drop or use anything, and are sent away when the owner leaves, switches
+profile or closes the Garden. `visiting.max-visitors` caps how many fit.
+
+### Events, triggers and progress placeholders
+
+Each of these is a Bukkit event (package `com.mystipixel.royalgarden.api`) and a libreforge trigger, for quests,
+battle passes and any other Eco config:
+
+| Trigger | `text` | `value` |
+|---|---|---|
+| `garden_plot_unlock` | plot | plots now owned |
+| `garden_level_up` | — | level |
+| `garden_visitor_served` | visitor id | visitors served |
+| `garden_pest_kill` | pest id | pests killed |
+| `garden_milestone` | crop id | tier |
+
+Plain numbers that also work for offline players, so leaderboard plugins can rank by them:
+`%royalgarden_plots_unlocked%`, `_plots_total`, `_milestones_harvested` (all crops), `_milestones_tiers` (all
+crops), `%royalgarden_milestone_<crop>_harvested%` and `%royalgarden_milestone_<crop>_tier%`.
 
 ### Permissions
 

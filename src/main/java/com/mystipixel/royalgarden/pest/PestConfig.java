@@ -1,8 +1,10 @@
 package com.mystipixel.royalgarden.pest;
 
 import com.mystipixel.royalgarden.config.Durations;
+import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.YamlFile;
 import com.mystipixel.royalgarden.visitor.VisitorMath;
+import com.mystipixel.royalskyblock.currency.Cost;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 
@@ -28,11 +30,18 @@ public final class PestConfig extends YamlFile {
 
     public PestConfig(File dataFolder, Logger logger) {
         super(dataFolder, "pests.yml", logger, false);
+        load();
     }
 
     @Override
     public void reload() {
         super.reload();
+        if (pests != null) {               // null while the superclass constructor runs the first read
+            load();
+        }
+    }
+
+    private void load() {
         Map<String, PestType> out = new LinkedHashMap<>();
         ConfigurationSection section = yaml().getConfigurationSection("pests");
         if (section != null) {
@@ -76,7 +85,7 @@ public final class PestConfig extends YamlFile {
     }
 
     public boolean enabled() {
-        return yaml().getBoolean("enabled", true);
+        return isUsable() && yaml().getBoolean("enabled", true);
     }
 
     public Collection<PestType> pests() {
@@ -85,6 +94,38 @@ public final class PestConfig extends YamlFile {
 
     public PestType pest(String id) {
         return id == null ? null : pests.get(id.toLowerCase(Locale.ROOT));
+    }
+
+    /** {@code spray} or {@code trap}: whether the Pests page sells it. */
+    public boolean toolEnabled(String tool) {
+        return yaml().getBoolean(tool + ".enabled", false);
+    }
+
+    /** A missing cost is not free but not for sale, like one that cannot be read. */
+    public Cost toolCost(String tool) {
+        ConfigurationSection section = yaml().getConfigurationSection(tool);
+        return section == null || !section.contains("cost") ? GardenConfig.UNAVAILABLE
+                : GardenConfig.parseCost(section, "cost", null);
+    }
+
+    public long sprayMillis() {
+        return Math.max(1_000L, Durations.parseMillis(yaml().getString("spray.lasts", "1h"), 3_600_000L,
+                "pests.yml spray.lasts", logger));
+    }
+
+    /** Percent of the pests that would have come to a sprayed plot that still do. */
+    public double sprayedChance() {
+        return Math.clamp(yaml().getDouble("spray.pest-chance", 0), 0, 100);
+    }
+
+    /** How many pests one trap catches. */
+    public int trapCatches() {
+        return Math.max(1, yaml().getInt("trap.catches", 5));
+    }
+
+    /** Percent of a caught pest's Copper and Garden XP that is paid. */
+    public double trapReward() {
+        return Math.clamp(yaml().getDouble("trap.reward-percent", 50), 0, 100);
     }
 
     /** Kinds of pest a Garden of this level may get. */
@@ -106,7 +147,8 @@ public final class PestConfig extends YamlFile {
     }
 
     public long cooldownMillis() {
-        return Math.max(0, Durations.parseMillis(yaml().getString("spawning.cooldown", "1m")));
+        return Math.max(0, Durations.parseMillis(yaml().getString("spawning.cooldown", "1m"), 60_000L,
+                "pests.yml spawning.cooldown", logger));
     }
 
     public int maxPerPlot() {

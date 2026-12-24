@@ -3,7 +3,9 @@ package com.mystipixel.royalgarden.visitor;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.hooks.BazaarHook;
+import com.mystipixel.royalskyblock.api.RoyalSkyblockApi;
 import com.willfp.eco.core.items.TestableItem;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -66,6 +68,28 @@ public final class VisitorBazaar {
 
     public boolean active() {
         return service.config().bazaarEnabled() && bazaar.available();
+    }
+
+    /**
+     * As {@link #active()}, for one player: false on a profile that may not trade there (Ironman), where the
+     * button is left out.
+     */
+    public boolean activeFor(Player player) {
+        return active() && !blocked(player);
+    }
+
+    // The host's own answer. A host up to 2026.52.0 has none, so there an Ironman profile is refused.
+    public static boolean blocked(Player player) {
+        try {
+            return RoyalSkyblockApi.featureBlocked(player.getUniqueId(), "bazaar");
+        } catch (LinkageError olderHost) {
+            return "IRONMAN".equalsIgnoreCase(RoyalSkyblockApi.profileGamemode(player.getUniqueId()));
+        }
+    }
+
+    /** Whether a purchase of this player's is still going through. */
+    public boolean isBuying(UUID player) {
+        return buying.contains(player);
     }
 
     /** Visitor item lookup to Bazaar listing, null where the Bazaar doesn't list it. Build once per page. */
@@ -152,7 +176,11 @@ public final class VisitorBazaar {
             messages.send(player, "visitor-bazaar-busy");
             return false;
         }
-        if (!waiting(id, offer.id())) {
+        if (blocked(player)) {
+            messages.send(player, "visitor-bazaar-ironman");
+            return true;
+        }
+        if (!waiting(GardenOwners.of(player), offer.id())) {
             messages.send(player, "visitor-gone");
             return true;
         }
@@ -183,9 +211,10 @@ public final class VisitorBazaar {
         }
         armed.remove(id);
         buying.add(id);
-        buyAll(id, offer.id(), shortfall.needs()).whenComplete((progress, failure) -> {
+        UUID garden = GardenOwners.of(player);
+        buyAll(id, garden, offer.id(), shortfall.needs()).whenComplete((progress, failure) -> {
             buying.remove(id);
-            finish(id, offer.id(), progress, failure);
+            finish(id, garden, offer.id(), progress, failure);
         }).exceptionally(failure -> {
             logger.log(Level.SEVERE, "Serving a visitor after a Bazaar purchase failed for " + id, failure);
             return null;
@@ -194,8 +223,8 @@ public final class VisitorBazaar {
     }
 
     // still queued and the player's visitor data readable; it can leave while the page is open
-    private boolean waiting(UUID id, String offerId) {
-        return !service.store().readOnly(id) && service.store().get(id).offer(offerId) != null;
+    private boolean waiting(UUID garden, String offerId) {
+        return garden != null && !service.store().readOnly(garden) && service.store().get(garden).offer(offerId) != null;
     }
 
     private boolean isArmed(UUID player, String offerId) {
@@ -204,7 +233,7 @@ public final class VisitorBazaar {
     }
 
     // one listing after another; the Bazaar takes one trade per player at a time
-    private CompletableFuture<Progress> buyAll(UUID id, String offerId, List<Need> needs) {
+    private CompletableFuture<Progress> buyAll(UUID id, UUID garden, String offerId, List<Need> needs) {
         double multiplier = service.config().bazaarMultiplier();
         CompletableFuture<Progress> chain = CompletableFuture.completedFuture(new Progress(0, 0, null));
         for (Need need : needs) {
@@ -213,7 +242,7 @@ public final class VisitorBazaar {
                 if (sofar.failure() != null || player == null) {
                     return CompletableFuture.completedFuture(sofar);
                 }
-                if (!waiting(id, offerId)) {
+                if (!waiting(garden, offerId)) {
                     return CompletableFuture.completedFuture(new Progress(sofar.spent(), sofar.bought(),
                             messages.raw("visitor-bazaar-left")));
                 }
@@ -228,7 +257,7 @@ public final class VisitorBazaar {
         return chain;
     }
 
-    private void finish(UUID id, String offerId, Progress progress, Throwable failure) {
+    private void finish(UUID id, UUID garden, String offerId, Progress progress, Throwable failure) {
         Player player = Bukkit.getPlayer(id);
         if (failure != null) {
             logger.log(Level.SEVERE, "Buying visitor items from RoyalBazaar for " + id
@@ -251,7 +280,9 @@ public final class VisitorBazaar {
             return;
         }
         messages.send(player, "visitor-bazaar-bought", "%cost%", bazaar.format(progress.spent()));
-        service.accept(player, offerId);
+        if (garden.equals(GardenOwners.of(player))) {      // else they switched profile; the items are theirs
+            service.accept(player, offerId);
+        }
     }
 
     private String names(List<Offer.Wanted> items) {

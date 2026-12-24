@@ -1,20 +1,17 @@
 package com.mystipixel.royalgarden.upgrade;
 
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.MilestoneConfig;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalskyblock.currency.Cost;
-import com.mystipixel.royalskyblock.currency.CurrencyService;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +23,7 @@ import java.util.UUID;
  * does comes from {@link UpgradeHolders}. Buying pays Garden XP, then {@code rewards.every-level} and
  * {@code rewards.by-level.<n>}.
  */
-public final class UpgradeService implements Listener {
+public final class UpgradeService {
 
     /** Pays Garden XP: owner, amount. */
     public interface XpSink {
@@ -37,12 +34,12 @@ public final class UpgradeService implements Listener {
     private final UpgradeStore store;
     private final MilestoneConfig crops;
     private final Messages messages;
-    private final CurrencyService currency;
+    private final Purchases currency;
     private XpSink xp = (owner, amount) -> { };
     private java.util.function.Consumer<Player> changed = player -> { };
 
     public UpgradeService(UpgradeConfig config, UpgradeStore store, MilestoneConfig crops, Messages messages,
-                          CurrencyService currency) {
+                          Purchases currency) {
         this.config = config;
         this.store = store;
         this.crops = crops;
@@ -96,12 +93,16 @@ public final class UpgradeService implements Listener {
 
     public String display(Cost cost) {
         return cost == null ? messages.raw("upgrade-maxed")
+                : com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
                 : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
     /** Returns whether it went through. */
     public boolean buy(Player player, MilestoneCrop crop) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return false;
+        }
         if (!config.enabled()) {
             messages.send(player, "upgrades-disabled");
             return false;
@@ -116,18 +117,22 @@ public final class UpgradeService implements Listener {
             return false;
         }
         String[] before = placeholders(owner, crop);
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
+            return false;
+        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "upgrade-cannot-afford", before);
             return false;
         }
-        if (!currency.charge(player, cost)) {
+        if (!currency.charge(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id())) {
             messages.send(player, "payment-failed");
             return false;
         }
         int reached = level(owner, crop) + 1;
         if (!store.set(owner, crop.id(), reached)) {
             // readOnly was checked above, so this is the save failing (logged); the level is unchanged
-            currency.refund(player, cost);
+            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id());
             messages.send(player, "save-failed-refunded");
             return false;
         }
@@ -146,7 +151,7 @@ public final class UpgradeService implements Listener {
     /** Admin: pays and charges nothing. */
     public boolean set(UUID owner, MilestoneCrop crop, int level) {
         boolean done = store.set(owner, crop.id(), Math.clamp(level, 0, config.maxLevel(crop.id())));
-        Player online = Bukkit.getPlayer(owner);
+        Player online = GardenOwners.onlineOwner(owner);
         if (done && online != null) {
             changed.accept(online);
         }
@@ -179,10 +184,9 @@ public final class UpgradeService implements Listener {
         int level = level(owner, crop);
         int max = config.maxLevel(crop.id());
         double perLevel = config.valuePerLevel(crop.id());
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
         return new String[]{
-                "%player%", player.getName() == null ? owner.toString() : player.getName(),
-                "%uuid%", owner.toString(),
+                "%player%", GardenOwners.nameOf(owner),
+                "%uuid%", GardenOwners.playerOf(owner).toString(),
                 "%crop%", crop.id(),
                 "%crop_name%", crop.displayName(),
                 "%level%", String.valueOf(level),
@@ -216,13 +220,13 @@ public final class UpgradeService implements Listener {
         if (crop == null) {
             return null;
         }
-        int value = Math.min(store.peek(player.getUniqueId(), crop.id()), config.maxLevel(crop.id()));
+        int value = Math.min(store.peek(GardenOwners.peek(player), crop.id()), config.maxLevel(crop.id()));
         return level ? String.valueOf(value) : number(value * config.valuePerLevel(crop.id()));
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        store.unload(event.getPlayer().getUniqueId());
+    /** The owner left, or switched to another profile. */
+    public void left(UUID garden) {
+        store.unload(garden);
     }
 
     private static String[] append(String[] base, String... more) {

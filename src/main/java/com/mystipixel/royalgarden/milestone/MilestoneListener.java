@@ -11,12 +11,12 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDropItemEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Which breaks count toward milestones: a milestone crop, in a counting world, by a non-creative player,
@@ -103,10 +103,10 @@ public final class MilestoneListener implements Listener {
         milestones.record(waiting.player(), waiting.crop(), count);
     }
 
-    @EventHandler
-    public void onQuit(PlayerQuitEvent event) {
-        milestones.store().unload(event.getPlayer().getUniqueId());
-        milestones.forget(event.getPlayer().getUniqueId());
+    /** The owner left, or switched to another profile. */
+    public void left(UUID garden) {
+        milestones.store().unload(garden);
+        milestones.forget(garden);
     }
 
     /** Forget breaks whose drops never came, so the map cannot grow. */

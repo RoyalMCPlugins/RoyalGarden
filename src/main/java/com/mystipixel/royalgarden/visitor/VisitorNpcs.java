@@ -2,6 +2,7 @@ package com.mystipixel.royalgarden.visitor;
 
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalskyblock.util.Text;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -364,7 +365,7 @@ public final class VisitorNpcs implements Listener {
             return;
         }
         Player player = event.getPlayer();
-        if (!player.getUniqueId().equals(GardenWorlds.ownerOf(event.getRightClicked().getWorld()))) {
+        if (!GardenOwners.owns(player, event.getRightClicked().getWorld())) {
             messages.actionBar(player, "visitor-not-yours");
             return;
         }

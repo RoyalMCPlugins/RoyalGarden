@@ -26,9 +26,10 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 /**
- * One Garden world per player, created on first visit. Worlds come from RoyalSkyblock's name-based
+ * One Garden world per player and profile, created on first visit. "Owner" here is the Garden's id: which player
+ * and profile that is, {@link GardenOwners} knows. Worlds come from RoyalSkyblock's name-based
  * {@link IslandWorldService}, so this gets ASP-backed worlds and save-on-shutdown without
- * importing an ASP type; {@link GardenUnloader} unloads empty ones. The world name is derived from the owner's UUID, so it is the ownership record.
+ * importing an ASP type; {@link GardenUnloader} unloads empty ones. The world is named after the Garden's id.
  */
 public final class GardenWorlds {
 
@@ -121,11 +122,16 @@ public final class GardenWorlds {
 
     /** Null if it is not a Garden. */
     public static UUID ownerOf(World world) {
-        if (!isGarden(world)) {
+        return world == null ? null : idOf(world.getName());
+    }
+
+    /** The Garden id in a world's name, or null if it is not a Garden's. */
+    public static UUID idOf(String worldName) {
+        if (!worldName.startsWith(PREFIX)) {
             return null;
         }
         try {
-            return UUID.fromString(world.getName().substring(PREFIX.length()));
+            return UUID.fromString(worldName.substring(PREFIX.length()));
         } catch (IllegalArgumentException notAUuid) {
             return null;
         }
@@ -167,7 +173,7 @@ public final class GardenWorlds {
         if (plugin.isEnabled() && loadingForPeek.add(owner)) {
             Bukkit.getScheduler().runTask(plugin, () -> {
                 loadingForPeek.remove(owner);
-                if (Bukkit.getPlayer(owner) != null) {
+                if (GardenOwners.onlineOwner(owner) != null) {
                     store.get(owner);
                 }
             });
@@ -351,6 +357,11 @@ public final class GardenWorlds {
             result.completeExceptionally(failed);
         }
         return result;
+    }
+
+    /** Whether the host can load and store worlds yet. */
+    public boolean backendReady() {
+        return backendReady.getAsBoolean();
     }
 
     /** Checked before each open, so a Garden is not opened against a world backend that failed to start. */
@@ -682,6 +693,64 @@ public final class GardenWorlds {
                         ? worlds.unloadIsland(name, false)
                         : CompletableFuture.completedFuture(null))
                 .thenCompose(ignored -> worlds.deleteIsland(name));
+    }
+
+    /**
+     * Deletes a Garden for good: occupants go to {@code evacuateTo}, the world is saved and unloaded, then
+     * {@code archive} runs off the main thread (it copies the Garden and removes its files), and the world is
+     * deleted last. If {@code archive} fails nothing has been deleted. An open waits until this is done.
+     */
+    public CompletableFuture<Void> delete(UUID owner, Location evacuateTo, IoAction archive) {
+        String name = worldName(owner);
+        CompletableFuture<World> inFlight = opening.get(owner);
+        if (inFlight != null) {
+            // an admin is on the way in: let the open finish, then take it down
+            return inFlight.handle((world, error) -> null)
+                    .thenCompose(ignored -> onMain(() -> null))
+                    .thenCompose(ignored -> delete(owner, evacuateTo, archive));
+        }
+        queue.cancel(name);
+        World world = Bukkit.getWorld(name);
+        if (world != null) {
+            for (Player player : world.getPlayers()) {
+                player.teleport(evacuateTo);
+            }
+        }
+        CompletableFuture<Void> work = idle(name)
+                .thenCompose(ignored -> worlds.isLoaded(name)
+                        ? worlds.unloadIsland(name, true)
+                        : CompletableFuture.completedFuture(null))
+                .thenCompose(ignored -> onMain(() -> {
+                    store.unload(owner);
+                    return null;
+                }))
+                .thenCompose(ignored -> async(archive))
+                .thenCompose(ignored -> worlds.deleteIsland(name)
+                        .handle((done, error) -> error == null || isUnknownWorld(error)
+                                ? CompletableFuture.<Void>completedFuture(null)
+                                : CompletableFuture.<Void>failedFuture(error))
+                        .thenCompose(future -> future));
+        track(name, work);
+        return work;
+    }
+
+    /** Something that blocks on files or the world store. */
+    public interface IoAction {
+        void run() throws Exception;
+    }
+
+    /** Runs {@code action} off the main thread. */
+    public CompletableFuture<Void> async(IoAction action) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                action.run();
+                done.complete(null);
+            } catch (Throwable failed) {
+                done.completeExceptionally(failed);
+            }
+        });
+        return done;
     }
 
     // Walks an async failure's cause chain looking for ASP's "no such world" signal.

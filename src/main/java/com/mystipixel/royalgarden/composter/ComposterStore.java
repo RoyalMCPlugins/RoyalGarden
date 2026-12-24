@@ -35,6 +35,11 @@ public final class ComposterStore {
         private volatile long collected;
         private final Map<String, Integer> upgrades = new ConcurrentHashMap<>();
 
+        /** Nothing in it, made by it or bought for it. */
+        public boolean untouched() {
+            return matter <= 0 && fuel <= 0 && stored <= 0 && made <= 0 && upgrades.values().stream().allMatch(n -> n <= 0);
+        }
+
         public ComposterMath.State state() {
             return new ComposterMath.State(matter, fuel, stored, progress);
         }

@@ -7,6 +7,7 @@ import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -30,10 +31,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
-import java.util.function.Function;
+import java.util.function.Consumer;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -65,8 +69,8 @@ public final class GardenOwners implements Listener {
     private final Map<UUID, UUID> current = new ConcurrentHashMap<>();
     // Garden id -> (player, profile)
     private final Map<UUID, Key> owners = new ConcurrentHashMap<>();
-    // player -> profile their pre-profile Garden (id = their UUID) was given to
-    private final Map<UUID, UUID> legacy = new ConcurrentHashMap<>();
+    // the same, the other way round
+    private final Map<Key, UUID> ids = new ConcurrentHashMap<>();
     // players whose pre-profile Garden has not been given to a profile yet
     private final Set<UUID> pending = ConcurrentHashMap.newKeySet();
     // player -> the Garden they were last on, for admin commands about players who are offline
@@ -75,10 +79,16 @@ public final class GardenOwners implements Listener {
 
     private final List<BiConsumer<Player, UUID>> arrivals = new CopyOnWriteArrayList<>();
     private final List<BiConsumer<UUID, UUID>> departures = new CopyOnWriteArrayList<>();
-    private final List<Function<UUID, java.util.concurrent.CompletableFuture<?>>> deletions = new CopyOnWriteArrayList<>();
+    private BiFunction<UUID, String, CompletableFuture<?>> deletion = (garden, why) ->
+            CompletableFuture.completedFuture(null);
 
     private Supplier<HostProfiles> host = () -> null;
     private boolean deleteWithProfile = true;
+    // false until the one-time move has been recorded: nobody may be given a Garden before it is known
+    private volatile boolean open;
+    // whether anything was ever built or saved for a Garden id; an id alone is recorded on every arrival
+    private Predicate<UUID> inUse = garden -> true;
+    private Consumer<Player> onLoading = player -> { };
 
     /** Where the player's profiles come from; the host's profile manager outside tests. */
     public interface HostProfiles {
@@ -120,18 +130,19 @@ public final class GardenOwners implements Listener {
                 UUID player = uuid(gardens.getString(id + ".player"));
                 UUID profile = uuid(gardens.getString(id + ".profile"));
                 if (garden != null && player != null && profile != null) {
-                    owners.put(garden, new Key(player, profile));
+                    Key key = new Key(player, profile);
+                    if (ids.containsKey(key)) {
+                        logger.warning(FILE + " gives " + player + " two Gardens on profile " + profile + ": "
+                                + ids.get(key) + " is used and " + garden + " is ignored.");
+                        continue;
+                    }
+                    record(garden, key);
                 }
-            }
-        }
-        for (Map.Entry<UUID, Key> entry : owners.entrySet()) {
-            if (entry.getKey().equals(entry.getValue().player())) {
-                legacy.put(entry.getValue().player(), entry.getValue().profile());
             }
         }
         for (String raw : yaml.getStringList("pending")) {
             UUID player = uuid(raw);
-            if (player != null && !legacy.containsKey(player)) {
+            if (player != null && !owners.containsKey(player)) {
                 pending.add(player);
             }
         }
@@ -155,16 +166,43 @@ public final class GardenOwners implements Listener {
 
     /**
      * Records the players who had a Garden before Gardens belonged to profiles, and writes the file, so the
-     * move runs once. Each is given to a profile when that player next joins.
+     * move runs once. Each is given to a profile when that player next joins. Returns whether it was written.
      */
-    public void initialise(Collection<UUID> legacyOwners) {
+    public boolean initialise(Collection<UUID> legacyOwners) {
         pending.addAll(legacyOwners);
-        pending.removeAll(legacy.keySet());
-        saveNow();
+        pending.removeAll(owners.keySet());
+        if (!saveNow()) {
+            pending.clear();
+            return false;
+        }
+        return true;
+    }
+
+    private void record(UUID garden, Key key) {
+        owners.put(garden, key);
+        ids.put(key, garden);
+    }
+
+    private void forget(UUID garden) {
+        Key key = owners.remove(garden);
+        if (key != null) {
+            ids.remove(key, garden);
+        }
+        last.values().removeIf(garden::equals);
     }
 
     public void setHost(Supplier<HostProfiles> host) {
         this.host = host == null ? () -> null : host;
+    }
+
+    /** Tells a Garden with something in it from an id that was only ever recorded. */
+    public void setInUse(Predicate<UUID> inUse) {
+        this.inUse = inUse == null ? garden -> true : inUse;
+    }
+
+    /** Told a player who asked for their Garden before it is known which one it is. */
+    public void setOnLoading(Consumer<Player> onLoading) {
+        this.onLoading = onLoading == null ? player -> { } : onLoading;
     }
 
     public void setDeleteWithProfile(boolean delete) {
@@ -181,13 +219,26 @@ public final class GardenOwners implements Listener {
         departures.add(action);
     }
 
-    /** Asked to delete a Garden whose profile was deleted. The future completes when it is gone. */
-    public void onDelete(Function<UUID, java.util.concurrent.CompletableFuture<?>> action) {
-        deletions.add(action);
+    /** Asked to delete a Garden (its id, and why). The future completes when it is gone. */
+    public void onDelete(BiFunction<UUID, String, CompletableFuture<?>> action) {
+        deletion = action;
     }
 
+    public boolean isOpen() {
+        return open;
+    }
+
+    /** Lookups answer from now on; every Garden stays unknown until {@link #open}. */
     public void activate() {
         instance = this;
+    }
+
+    /** The index is complete: everyone online is put on their Garden, and joins from now on are too. */
+    public void open() {
+        if (open) {
+            return;
+        }
+        open = true;
         for (Player online : Bukkit.getOnlinePlayers()) {
             HostProfiles profiles = host.get();
             UUID profile = profiles == null ? null : profiles.activeProfile(online.getUniqueId());
@@ -197,11 +248,22 @@ public final class GardenOwners implements Listener {
         }
     }
 
+    /** After a host reload, which cancels every task of the host's, ours included. */
+    public void resume() {
+        resolving.clear();
+        if (saveQueued) {
+            saveQueued = false;
+            saveNow();
+        }
+    }
+
     public void deactivate() {
         if (instance == this) {
             instance = null;
         }
-        saveNow();
+        if (open) {
+            saveNow();                                 // before that there is nothing to record, and no file may exist
+        }
     }
 
     // ---- static lookups used across the extension ----
@@ -217,6 +279,32 @@ public final class GardenOwners implements Listener {
         return owners == null || player == null ? null : owners.current.get(player);
     }
 
+    /**
+     * As {@link #of(Player)} for something the player asked for: while their Garden is not known yet they are
+     * told so, and it is looked up again.
+     */
+    public static @Nullable UUID ofOrTell(Player player) {
+        UUID garden = of(player);
+        GardenOwners owners = instance;
+        if (garden == null && owners != null) {
+            owners.retry(player);
+            garden = of(player);
+            if (garden == null) {
+                owners.onLoading.accept(player);
+            }
+        }
+        return garden;
+    }
+
+    /**
+     * For placeholders, which may ask about anyone from any thread: the Garden they are on, or were last on.
+     * Never null, so stores can be asked: a player with no Garden gets an id that has nothing saved.
+     */
+    public static UUID peek(OfflinePlayer player) {
+        UUID garden = forAdmin(player.getUniqueId());
+        return garden != null ? garden : player.getUniqueId();
+    }
+
     /** Whether {@code world} is the Garden of the profile the player is on now. */
     public static boolean owns(@Nullable Player player, @Nullable World world) {
         UUID garden = of(player);
@@ -228,6 +316,13 @@ public final class GardenOwners implements Listener {
         GardenOwners owners = instance;
         Key key = owners == null || garden == null ? null : owners.owners.get(garden);
         return key != null ? key.player() : garden;
+    }
+
+    /** Its player's name, or their UUID if this server never saw them. */
+    public static String nameOf(UUID garden) {
+        UUID player = playerOf(garden);
+        String name = Bukkit.getOfflinePlayer(player).getName();
+        return name == null ? player.toString() : name;
     }
 
     /** The profile a Garden belongs to, or null if it was never recorded (or is still waiting for one). */
@@ -266,7 +361,7 @@ public final class GardenOwners implements Listener {
         if (before != null) {
             return before;
         }
-        return owners.pending.contains(player) || owners.legacy.containsKey(player) ? player : null;
+        return owners.pending.contains(player) || owners.owners.containsKey(player) ? player : null;
     }
 
     /** Every Garden id recorded for this player, one per profile they have had a Garden on. */
@@ -284,16 +379,123 @@ public final class GardenOwners implements Listener {
         if (owners.pending.contains(player) && !out.contains(player)) {
             out.add(player);
         }
+        out.sort(Comparator.naturalOrder());
         return out;
     }
 
-    /** The Garden id of (player, profile): the legacy one if that profile was given it, else derived. */
-    public UUID gardenFor(UUID player, UUID profile) {
-        UUID given = legacy.get(player);
-        if (profile.equals(given)) {
-            return player;
+    /**
+     * One of a player's profiles and the Garden on it.
+     *
+     * @param name     null when the host did not have it at hand (an offline player, a deleted profile)
+     * @param gamemode as RoyalSkyblock names it; null with {@code name}
+     * @param garden   null if none was recorded there
+     */
+    public record Held(UUID profile, @Nullable String name, @Nullable String gamemode, @Nullable UUID garden,
+                       boolean current) {
+
+        public String shortId() {
+            return profile.toString().substring(0, 8);
         }
-        return derive(player, profile);
+    }
+
+    /** For admins: the player's profiles, oldest first, then Gardens on profiles the host did not list. */
+    public static List<Held> heldBy(UUID player) {
+        GardenOwners owners = instance;
+        List<Held> out = new ArrayList<>();
+        if (owners == null) {
+            return out;
+        }
+        HostProfiles profiles = owners.host.get();
+        List<Profile> listed = profiles == null ? null : profiles.peekProfiles(player);
+        UUID now = owners.current.get(player);
+        Set<UUID> seen = new HashSet<>();
+        if (listed != null) {
+            listed.stream().sorted(Comparator.comparingLong(p -> since(player, p))).forEach(p -> {
+                UUID garden = owners.ids.get(new Key(player, p.id()));
+                seen.add(p.id());
+                out.add(new Held(p.id(), p.name(), p.gamemode().key(), garden, garden != null && garden.equals(now)));
+            });
+        }
+        for (UUID garden : allOf(player)) {
+            UUID profile = profileOf(garden);
+            if (profile != null && seen.add(profile)) {
+                out.add(new Held(profile, null, null, garden, garden.equals(now)));
+            }
+        }
+        return out;
+    }
+
+    /** One of {@link #heldBy}, by profile name (spaces as underscores work) or the start of the profile's id. */
+    public static @Nullable Held find(UUID player, String which) {
+        List<Held> all = heldBy(player);
+        for (Held held : all) {
+            if (held.name() != null && (held.name().equalsIgnoreCase(which)
+                    || held.name().replace(' ', '_').equalsIgnoreCase(which))) {
+                return held;
+            }
+        }
+        List<Held> byId = which.length() < 4 ? List.of() : all.stream()
+                .filter(held -> held.profile().toString().startsWith(which.toLowerCase(java.util.Locale.ROOT))).toList();
+        return byId.size() == 1 ? byId.getFirst() : null;
+    }
+
+    /**
+     * The Garden id of (player, profile): the recorded one, else derived. A derived id already in use (its
+     * Garden was moved to another profile) is replaced by a random one, so two profiles never share a Garden.
+     */
+    public UUID gardenFor(UUID player, UUID profile) {
+        UUID recorded = ids.get(new Key(player, profile));
+        if (recorded != null) {
+            return recorded;
+        }
+        UUID derived = derive(player, profile);
+        return owners.containsKey(derived) ? UUID.randomUUID() : derived;
+    }
+
+    /**
+     * Gives a player's Garden to another of their profiles; if that profile has one already the two trade
+     * places. Nothing on disk moves. Someone online on either profile leaves and arrives again.
+     *
+     * @return whether there was such a Garden to give
+     */
+    public boolean assign(UUID garden, UUID player, UUID profile) {
+        Key from = owners.get(garden);
+        if (from != null && !from.player().equals(player)) {
+            return false;
+        }
+        Key to = new Key(player, profile);
+        if (from == null && (ids.containsKey(to) || !garden.equals(player) || !pending.remove(garden))) {
+            return false;
+        }
+        if (to.equals(from)) {
+            return true;
+        }
+        Player online = Bukkit.getPlayer(player);
+        if (online != null) {
+            online.closeInventory();                   // an open menu shows the Garden they are leaving
+        }
+        UUID was = current.remove(player);
+        if (was != null) {
+            depart(player, was);
+        }
+        UUID other = ids.get(to);
+        if (from != null) {
+            ids.remove(from, garden);
+        }
+        record(garden, to);
+        if (other != null) {
+            record(other, from);                     // from is set: a waiting Garden is refused above
+        }
+        last.remove(player);
+        saveNow();
+        HostProfiles profiles = host.get();
+        UUID active = online == null || profiles == null ? null : profiles.activeProfile(player);
+        if (active != null) {
+            arrive(online, active, 0);
+        } else {
+            last.put(player, garden);
+        }
+        return true;
     }
 
     /** Stable across restarts and servers, never equal to a player's UUID (it is a version 3 UUID). */
@@ -322,48 +524,99 @@ public final class GardenOwners implements Listener {
         }
     }
 
+    /**
+     * Deletes the owner's Garden with their profile. Coop members removed by the delete keep theirs until
+     * {@link #paidOut} says which profile it goes to.
+     */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onProfileDelete(ProfileDeleteEvent event) {
-        List<UUID> gone = new ArrayList<>();
-        for (Map.Entry<UUID, Key> entry : owners.entrySet()) {
-            if (entry.getValue().profile().equals(event.getProfileId())) {
-                gone.add(entry.getKey());
-            }
+        delete(event.getOwner(), event.getProfileId(), "their profile was deleted");
+    }
+
+    /**
+     * A removed coop member was given what they had on the coop, on another of their profiles: their Garden
+     * goes with it, unless that profile already has one. Safe to repeat.
+     */
+    public void paidOut(UUID player, UUID from, UUID to) {
+        UUID garden = ids.get(new Key(player, from));
+        if (garden == null || from.equals(to)) {
+            return;
         }
-        if (gone.isEmpty()) {
+        if (!inUse.test(garden)) {
+            forget(garden);
+            saveLater();
+            return;
+        }
+        UUID there = ids.get(new Key(player, to));
+        if (there != null && inUse.test(there)) {
+            logger.info("Garden " + garden + " of " + player + " on coop profile " + from + " is kept but not moved: "
+                    + "their profile " + to + " already has a Garden.");
+            return;
+        }
+        assign(garden, player, to);
+        UUID empty = ids.get(new Key(player, from));
+        if (empty != null) {
+            forget(empty);
+            saveLater();
+        }
+        logger.info("Moved the Garden of " + player + " from coop profile " + from + " to their profile " + to + ".");
+    }
+
+    /** Deletes the Garden of one player on one profile, if there is one and the config allows it. */
+    public void delete(UUID player, UUID profile, String why) {
+        Key key = new Key(player, profile);
+        UUID garden = ids.get(key);
+        if (garden == null) {
             return;
         }
         if (!deleteWithProfile) {
-            logger.info("Profile " + event.getProfileId() + " was deleted; its " + gone.size() + " Garden(s) are kept"
-                    + " (profiles.delete-garden-with-profile is off): " + gone);
+            logger.info("Garden " + garden + " of " + player + " is kept although " + why
+                    + " (profiles.delete-garden-with-profile is off).");
             return;
         }
-        for (UUID garden : gone) {
-            Key key = owners.get(garden);
-            for (Function<UUID, java.util.concurrent.CompletableFuture<?>> delete : deletions) {
-                delete.apply(garden).whenComplete((ignored, error) -> Bukkit.getScheduler().runTask(plugin, () -> {
-                    if (error != null) {
-                        logger.log(Level.WARNING, "Could not delete Garden " + garden + " of deleted profile "
-                                + event.getProfileId() + "; it is kept", error);
-                        return;
-                    }
-                    if (owners.remove(garden, key)) {
-                        if (key != null && garden.equals(key.player())) {
-                            legacy.remove(key.player());
-                        }
-                        last.values().removeIf(garden::equals);
-                        saveLater();
-                    }
-                }));
-            }
+        if (current.remove(player, garden)) {
+            depart(player, garden);                   // the switch away from it has yet to come
         }
+        if (!inUse.test(garden)) {
+            forget(garden);
+            saveLater();
+            return;
+        }
+        deletion.apply(garden, why).whenComplete((ignored, error) -> {
+            Runnable finish = () -> {
+                if (error != null) {
+                    logger.log(Level.WARNING, "Could not delete Garden " + garden + " of " + player + " (" + why
+                            + "); it is kept", error);
+                    return;
+                }
+                if (key.equals(owners.get(garden))) {
+                    forget(garden);
+                    saveLater();
+                }
+                logger.info("Deleted Garden " + garden + " of " + player + ": " + why + ".");
+            };
+            if (Bukkit.isPrimaryThread()) {
+                finish.run();
+            } else if (plugin.isEnabled()) {
+                Bukkit.getScheduler().runTask(plugin, finish);
+            }
+        });
     }
 
     // ---- resolution ----
 
+    // the profile list may only have been readable after the join gave up on it
+    private void retry(Player player) {
+        HostProfiles profiles = host.get();
+        UUID profile = profiles == null ? null : profiles.activeProfile(player.getUniqueId());
+        if (profile != null && !resolving.contains(player.getUniqueId())) {
+            arrive(player, profile, 0);
+        }
+    }
+
     private void arrive(Player player, UUID profile, int attempt) {
         UUID uuid = player.getUniqueId();
-        if (!player.isOnline()) {
+        if (!open || !player.isOnline()) {
             return;
         }
         HostProfiles profiles = host.get();
@@ -395,8 +648,12 @@ public final class GardenOwners implements Listener {
         }
         UUID garden = gardenFor(uuid, profile);
         if (!owners.containsKey(garden)) {
-            owners.put(garden, new Key(uuid, profile));
-            saveLater();
+            record(garden, new Key(uuid, profile));
+            if (garden.equals(derive(uuid, profile))) {
+                saveLater();
+            } else {
+                saveNow();                             // a random id is only known from the file
+            }
         }
         current.put(uuid, garden);
         if (!garden.equals(last.put(uuid, garden))) {
@@ -423,8 +680,7 @@ public final class GardenOwners implements Listener {
 
     private void assignLegacy(UUID player, UUID profile, String name) {
         pending.remove(player);
-        legacy.put(player, profile);
-        owners.put(player, new Key(player, profile));
+        record(player, new Key(player, profile));
         logger.info("Gave " + name + "'s Garden (made before Gardens belonged to profiles) to their profile " + profile
                 + "; their other profiles start with a new Garden.");
         saveNow();
@@ -471,7 +727,7 @@ public final class GardenOwners implements Listener {
     }
 
     /** Written atomically. Synchronized so a shutdown write and a queued one cannot interleave. */
-    public synchronized void saveNow() {
+    public synchronized boolean saveNow() {
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().setHeader(List.of(
                 "Which Garden belongs to which player and profile. Written by RoyalGarden; do not edit while the",
@@ -495,9 +751,11 @@ public final class GardenOwners implements Listener {
                 throw new IOException("could not create " + parent);
             }
             GardenStore.writeAtomically(file.toPath(), yaml.saveToString());
+            return true;
         } catch (IOException failed) {
             logger.log(Level.SEVERE, "Could not write " + FILE + "; Garden ownership changes since the last write"
                     + " are only in memory", failed);
+            return false;
         }
     }
 

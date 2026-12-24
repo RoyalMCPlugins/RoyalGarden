@@ -2,6 +2,7 @@ package com.mystipixel.royalgarden.upgrade;
 
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.gui.menu.Menu;
@@ -32,6 +33,9 @@ public final class UpgradeMenu {
     public void open(Player player) {
         if (!upgrades.config().enabled()) {
             messages.send(player, "upgrades-disabled");
+            return;
+        }
+        if (GardenOwners.ofOrTell(player) == null) {
             return;
         }
         ConfigurationSection menu = upgrades.config().menu();
@@ -80,9 +84,9 @@ public final class UpgradeMenu {
 
     private ItemStack icon(Player player, MilestoneCrop crop) {
         ConfigurationSection menu = upgrades.config().menu();
-        boolean maxed = upgrades.nextCost(player.getUniqueId(), crop) == null;
+        boolean maxed = upgrades.nextCost(GardenOwners.of(player), crop) == null;
         ConfigurationSection entry = menu.getConfigurationSection(maxed ? "entry-maxed" : "entry");
-        String[] placeholders = upgrades.placeholders(player.getUniqueId(), crop);
+        String[] placeholders = upgrades.placeholders(GardenOwners.of(player), crop);
         String name = entry.getString("name");
         List<String> lines = entry.getStringList("lore");
         List<String> lore = new ArrayList<>();

@@ -13,6 +13,7 @@ import org.bukkit.permissions.PermissionAttachmentInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.logging.Logger;
 
 /**
@@ -75,7 +76,7 @@ public final class UnlockService {
         if (levels == null || terms.gardenLevel() <= 0) {
             return 0;
         }
-        return levels.level(player.getUniqueId()) < terms.gardenLevel() ? terms.gardenLevel() : 0;
+        return levels.level(GardenOwners.of(player)) < terms.gardenLevel() ? terms.gardenLevel() : 0;
     }
 
     // bad cost-scaling values already logged; terms() runs on every menu draw
@@ -203,7 +204,11 @@ public final class UnlockService {
      * checked before money moves, and the charge is refunded if the unlock then fails.
      */
     public boolean attempt(Player player, int px, int pz) {
-        GardenState state = worlds.state(player.getUniqueId());
+        UUID garden = GardenOwners.ofOrTell(player);
+        if (garden == null) {
+            return false;
+        }
+        GardenState state = worlds.state(garden);
         String plot = GardenLayout.plotName(px, pz);
         if (state.readOnly()) {
             messages.send(player, "garden-unreadable");
@@ -225,7 +230,7 @@ public final class UnlockService {
         int purchase = state.purchasedCount() + 1;
         Terms terms = terms(px, pz, purchase);
         if (levels != null && terms.gardenLevel() > 0) {
-            int level = levels.level(player.getUniqueId());
+            int level = levels.level(garden);
             if (level < terms.gardenLevel()) {
                 messages.send(player, "unlock-garden-level", "%plot%", plot,
                         "%required%", String.valueOf(terms.gardenLevel()), "%level%", String.valueOf(level));
@@ -254,7 +259,7 @@ public final class UnlockService {
             messages.send(player, "payment-failed");
             return false;
         }
-        if (!worlds.unlock(player.getUniqueId(), px, pz)) {
+        if (!worlds.unlock(garden, px, pz)) {
             // every rule was checked above, so this is the save failing (logged); the plot stays locked
             currency.refund(player, cost);
             messages.send(player, "save-failed-refunded");

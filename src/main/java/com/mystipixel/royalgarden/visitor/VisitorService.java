@@ -2,6 +2,7 @@ package com.mystipixel.royalgarden.visitor;
 
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.items.Items;
 import com.willfp.eco.core.items.TestableItem;
@@ -9,14 +10,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -38,7 +33,7 @@ import java.util.random.RandomGenerator;
  * pays Copper (through a console command), Garden XP, and every stacked reward: {@code every-visit},
  * {@code first-visit}, {@code by-served.<n>}, and the rarity's and visitor's own.
  */
-public final class VisitorService implements Listener {
+public final class VisitorService {
 
     /** Pays Garden XP: owner, amount. */
     public interface XpSink {
@@ -118,8 +113,8 @@ public final class VisitorService implements Listener {
     }
 
     public void tick(Player player) {
-        UUID owner = player.getUniqueId();
-        if (!config.enabled() || (config.requireGarden() && !hasGarden.test(owner)) || store.readOnly(owner)) {
+        UUID owner = GardenOwners.of(player);
+        if (owner == null || !config.enabled() || (config.requireGarden() && !hasGarden.test(owner)) || store.readOnly(owner)) {
             return;
         }
         VisitorStore.Data data = store.get(owner);
@@ -162,8 +157,8 @@ public final class VisitorService implements Listener {
      * @param visitorId a visitor to send, or null for a random pick
      * @return the new offer, or null if there was no such visitor
      */
-    public Offer summon(OfflinePlayer target, String visitorId) {
-        UUID owner = target.getUniqueId();
+    public Offer summon(UUID owner, String visitorId) {
+        Player online = GardenOwners.onlineOwner(owner);
         if (store.readOnly(owner)) {
             return null;
         }
@@ -171,7 +166,7 @@ public final class VisitorService implements Listener {
         int lvl = level(owner);
         Offer offer;
         if (visitorId == null) {
-            offer = generate(target.getPlayer(), data, lvl, ThreadLocalRandom.current());
+            offer = generate(online, data, lvl, ThreadLocalRandom.current());
         } else {
             VisitorType type = config.visitor(visitorId);
             offer = type == null ? null : offerFrom(type, data, lvl, ThreadLocalRandom.current());
@@ -181,7 +176,6 @@ public final class VisitorService implements Listener {
         }
         data.add(offer);
         store.save(owner);
-        Player online = target.getPlayer();
         if (online != null) {
             messages.send(online, "visitor-arrived", placeholders(owner, offer));
             playSound(online, config.arrivalSound());
@@ -261,14 +255,8 @@ public final class VisitorService implements Listener {
         return Math.max(0, data.lastArrival() + intervalMillis() - System.currentTimeMillis());
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onJoin(PlayerJoinEvent event) {
-        welcome(event.getPlayer());
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        UUID owner = event.getPlayer().getUniqueId();
+    /** The owner left, or switched to another profile. */
+    public void left(UUID owner) {
         if (!store.readOnly(owner)) {
             store.get(owner).setLastSeen(System.currentTimeMillis());
         }
@@ -276,11 +264,10 @@ public final class VisitorService implements Listener {
     }
 
     /**
-     * Credit time away to a player who has arrived (or was online across a reload): the part {@code
+     * Credit time away to a Garden whose owner has arrived (or was online across a reload): the part {@code
      * offline-rate} does not count pushes their clock back.
      */
-    public void welcome(Player player) {
-        UUID owner = player.getUniqueId();
+    public void welcome(UUID owner) {
         if (store.readOnly(owner)) {
             return;
         }
@@ -300,8 +287,8 @@ public final class VisitorService implements Listener {
     public void shutdown() {
         long now = System.currentTimeMillis();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            UUID owner = player.getUniqueId();
-            if (!store.readOnly(owner)) {
+            UUID owner = GardenOwners.of(player);
+            if (owner != null && !store.readOnly(owner)) {
                 store.get(owner).setLastSeen(now);
             }
         }
@@ -310,7 +297,10 @@ public final class VisitorService implements Listener {
 
     /** Take the items and pay. Returns whether it went through. */
     public boolean accept(Player player, String offerId) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return false;
+        }
         if (store.readOnly(owner)) {
             messages.send(player, "visitor-unreadable");
             return false;
@@ -369,7 +359,10 @@ public final class VisitorService implements Listener {
 
     /** The visitor leaves with nothing. */
     public boolean refuse(Player player, String offerId) {
-        UUID owner = player.getUniqueId();
+        UUID owner = GardenOwners.ofOrTell(player);
+        if (owner == null) {
+            return false;
+        }
         if (store.readOnly(owner)) {
             messages.send(player, "visitor-unreadable");
             return false;
@@ -542,7 +535,7 @@ public final class VisitorService implements Listener {
                 "%rarity_name%", rarityName(type),
                 "%visitor_served%", String.format("%,d", store.get(owner).served(id)),
                 "%player%", name(owner),
-                "%uuid%", owner.toString(),
+                "%uuid%", GardenOwners.playerOf(owner).toString(),
                 "%currency%", config.copperCurrency(),
                 "%served%", String.format("%,d", store.get(owner).served()),
                 "%unique%", String.valueOf(store.get(owner).unique()),
@@ -573,8 +566,7 @@ public final class VisitorService implements Listener {
     }
 
     private static String name(UUID owner) {
-        OfflinePlayer player = Bukkit.getOfflinePlayer(owner);
-        return player.getName() == null ? owner.toString() : player.getName();
+        return GardenOwners.nameOf(owner);
     }
 
     /** Counts, the queue, and the next arrival. */

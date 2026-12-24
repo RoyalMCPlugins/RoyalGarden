@@ -2,6 +2,7 @@ package com.mystipixel.royalgarden.composter;
 
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
@@ -106,7 +107,7 @@ public final class ComposterBlock implements Listener {
             return;
         }
         Player player = event.getPlayer();
-        if (!player.getUniqueId().equals(GardenWorlds.ownerOf(block.getWorld()))) {
+        if (!GardenOwners.owns(player, block.getWorld())) {
             messages.actionBar(player, "composter-not-yours");
             return;
         }

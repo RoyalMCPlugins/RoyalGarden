@@ -63,7 +63,7 @@ public final class PresetService {
 
     /** The highest possible level when levels are not set up. */
     public int level(Player player) {
-        return levels == null ? Integer.MAX_VALUE : levels.applyAsInt(player.getUniqueId());
+        return levels == null ? Integer.MAX_VALUE : levels.applyAsInt(GardenOwners.of(player));
     }
 
     /** The preset's own, or the configured default. */
@@ -101,11 +101,15 @@ public final class PresetService {
             return false;
         }
         World world = player.getWorld();
-        if (!player.getUniqueId().equals(GardenWorlds.ownerOf(world))) {
+        UUID garden = GardenOwners.ofOrTell(player);
+        if (garden == null) {
+            return false;
+        }
+        if (!garden.equals(GardenWorlds.ownerOf(world))) {
             messages.send(player, "presets-go-to-garden");
             return false;
         }
-        GardenState state = worlds.state(player.getUniqueId());
+        GardenState state = worlds.state(garden);
         if (state.readOnly()) {
             messages.send(player, "garden-unreadable");
             return false;
@@ -163,13 +167,13 @@ public final class PresetService {
             return false;
         }
         UUID payer = player.getUniqueId();
-        long previous = worlds.state(payer).lastApplied(px, pz);
+        long previous = worlds.state(garden).lastApplied(px, pz);
         Runnable refundOnFailure = () -> {
             Player online = Bukkit.getPlayer(payer);
             // Vault and the give command go by UUID and name, so the Player from the click still works offline
             currency.refund(online != null ? online : player, cost);
             // nothing was built, so the plot's cooldown goes back to what it was
-            GardenState after = worlds.state(payer);
+            GardenState after = worlds.state(garden);
             if (after != null && after.lastApplied(px, pz) == now) {
                 after.setLastApplied(px, pz, previous);
                 worlds.saveLater(after);
@@ -183,7 +187,7 @@ public final class PresetService {
             messages.send(player, "presets-failed", "%preset%", name);
             return false;
         }
-        GardenState fresh = worlds.state(player.getUniqueId());
+        GardenState fresh = worlds.state(garden);
         fresh.setLastApplied(px, pz, now);
         worlds.save(fresh);
         messages.send(player, "presets-applying", "%preset%", name, "%plot%", plot);

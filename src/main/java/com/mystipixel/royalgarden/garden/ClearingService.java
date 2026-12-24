@@ -5,7 +5,6 @@ import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -17,7 +16,6 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.LeavesDecayEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -162,9 +160,7 @@ public final class ClearingService implements Listener {
     }
 
     // a Garden that is not loaded has nothing being cleared, so its state can go until it is needed again
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        UUID owner = event.getPlayer().getUniqueId();
+    public void left(UUID owner) {
         if (!dirty.contains(owner)) {
             worlds.forget(owner);
         }
@@ -203,7 +199,7 @@ public final class ClearingService implements Listener {
         state.setClearingDone(px, pz, state.clearingDone(px, pz) + 1);
         dirty.add(owner);
 
-        Player owning = Bukkit.getPlayer(owner);
+        Player owning = GardenOwners.onlineOwner(owner);
         if (state.clearingPercent(px, pz) >= required()) {
             finish(state, px, pz, owning);
             return;
@@ -250,9 +246,8 @@ public final class ClearingService implements Listener {
         worlds.save(state);
         dirty.remove(state.owner());
         String plot = GardenLayout.plotName(px, pz);
-        OfflinePlayer who = Bukkit.getOfflinePlayer(state.owner());
-        String[] placeholders = {"%player%", who.getName() == null ? state.owner().toString() : who.getName(),
-                "%uuid%", state.owner().toString(), "%plot%", plot};
+        String[] placeholders = {"%player%", GardenOwners.nameOf(state.owner()),
+                "%uuid%", GardenOwners.playerOf(state.owner()).toString(), "%plot%", plot};
         Overgrowth.Settings settings = config.clearing();
         for (String command : settings.rewardCommands()) {
             String line = Messages.fill(command, placeholders);

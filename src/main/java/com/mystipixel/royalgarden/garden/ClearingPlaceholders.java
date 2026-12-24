@@ -51,7 +51,7 @@ public final class ClearingPlaceholders {
         }
         switch (params) {
             case "clearing_active": {
-                GardenState own = worlds.peekState(player.getUniqueId());
+                GardenState own = worlds.peekState(GardenOwners.peek(player));
                 if (own == null) {
                     return "0";
                 }
@@ -72,7 +72,7 @@ public final class ClearingPlaceholders {
         if (plot == null) {
             return null;
         }
-        GardenState own = worlds.peekState(player.getUniqueId());
+        GardenState own = worlds.peekState(GardenOwners.peek(player));
         return own != null ? percent(own, plot[0], plot[1]) : "";
     }
 

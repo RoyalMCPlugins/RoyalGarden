@@ -329,6 +329,7 @@ public final class ComposterService implements Listener {
 
     public String display(Cost cost) {
         return cost == null ? messages.raw("composter-upgrade-maxed")
+                : com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
                 : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
@@ -345,6 +346,10 @@ public final class ComposterService implements Listener {
         String[] before = upgradePlaceholders(owner, upgrade);
         if (cost == null) {
             messages.send(player, "composter-upgrade-maxed-message", before);
+            return false;
+        }
+        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
+            messages.send(player, "not-for-sale");
             return false;
         }
         if (!currency.canAfford(player, cost)) {

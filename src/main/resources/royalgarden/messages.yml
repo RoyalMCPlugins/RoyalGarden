@@ -21,6 +21,9 @@ unlock-cannot-afford: "&cPlot &f%plot%&c costs &e%cost%&c."
 # Default text for a requirement with no message of its own. %required% %current% %plot%
 unlock-requirement: "&cYou need at least &f%required%&c to unlock this plot &7(you have %current%)."
 cost-free: "&aFree"
+# Shown as the price, and sent on a click, when a price in the config could not be read (see console).
+cost-unavailable: "&cNot for sale"
+not-for-sale: "&cThis cannot be bought right now: its price in the config could not be read."
 payment-failed: "&cThe payment could not be taken. Nothing was changed."
 payment-refunded: "&cThat did not go through, so you have been refunded."
 save-failed-refunded: "&cYour purchase could not be saved, so you have been refunded and nothing changed. Please tell staff."

@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -53,32 +54,42 @@ public final class GardenStore {
         return cache.get(owner);
     }
 
-    private final PeekCache<Integer> plotsPeeked = new PeekCache<>();
-
-    /** Farmable plots owned, for placeholders: from the file if this Garden is not loaded. Safe from any thread. */
-    public int peekPlots(UUID owner) {
-        GardenState cached = cache.get(owner);
-        return cached != null ? cached.purchasedCount() : plotsPeeked.get(owner, this::countPlots);
+    /** What placeholders show of a Garden. {@code plots} are the farmable ones. */
+    public record Summary(int plots, long xp, int levelPaid) {
     }
 
-    private int countPlots(UUID owner) {
+    private final PeekCache<Optional<Summary>> peeked = new PeekCache<>();
+
+    /**
+     * For placeholders: from the file if this Garden is not loaded, without loading it. Null when nothing
+     * readable was saved for it. Safe from any thread.
+     */
+    public Summary summary(UUID owner) {
+        GardenState cached = cache.get(owner);
+        return cached != null ? new Summary(cached.purchasedCount(), cached.xp(), cached.levelPaid())
+                : peeked.get(owner, this::readSummary).orElse(null);
+    }
+
+    private Optional<Summary> readSummary(UUID owner) {
         GardenState counted = new GardenState(owner);
         File file = fileFor(owner);
-        if (writer.exists(file)) {
-            YamlConfiguration yaml = new YamlConfiguration();
-            try {
-                writer.load(yaml, file);
-            } catch (IOException | InvalidConfigurationException unreadable) {
-                return 0;                              // reported when the Garden itself is loaded
-            }
-            for (String entry : yaml.getStringList("unlocked")) {
-                int[] plot = parsePair(entry);
-                if (plot != null) {
-                    counted.forceUnlock(plot[0], plot[1]);
-                }
+        if (!writer.exists(file)) {
+            return Optional.empty();
+        }
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            writer.load(yaml, file);
+        } catch (IOException | InvalidConfigurationException unreadable) {
+            return Optional.empty();                            // reported when the Garden itself is loaded
+        }
+        for (String entry : yaml.getStringList("unlocked")) {
+            int[] plot = parsePair(entry);
+            if (plot != null) {
+                counted.forceUnlock(plot[0], plot[1]);
             }
         }
-        return counted.purchasedCount();
+        return Optional.of(new Summary(counted.purchasedCount(), yaml.getLong("xp", 0),
+                yaml.getInt("level-paid", 0)));
     }
 
     /** Forget the cached copy; every change is already saved or queued, so the next {@link #get} reads it back. */
@@ -168,6 +179,16 @@ public final class GardenStore {
         state.setBarnVersion(yaml.getInt("barn-version", 1));        // none recorded: the original barn
         state.setFarmhouse(yaml.getString("farmhouse"));
         state.setAccess(yaml.getString("access"));
+        ConfigurationSection friends = yaml.getConfigurationSection("friends");
+        if (friends != null) {
+            for (String id : friends.getKeys(false)) {
+                try {
+                    state.friends().put(UUID.fromString(id), friends.getString(id, id));
+                } catch (IllegalArgumentException malformed) {
+                    logger.warning("Garden " + owner + ": ignoring malformed friend '" + id + "'.");
+                }
+            }
+        }
         state.setXp(yaml.getLong("xp", 0));
         state.setLevelPaid(yaml.getInt("level-paid", 0));
         return state;
@@ -271,6 +292,7 @@ public final class GardenStore {
         yaml.set("barn-version", state.barnVersion());
         yaml.set("farmhouse", state.farmhouse());
         yaml.set("access", state.access());
+        state.friends().forEach((id, name) -> yaml.set("friends." + id, name));
         yaml.set("xp", state.xp());
         yaml.set("level-paid", state.levelPaid());
         return yaml.saveToString();

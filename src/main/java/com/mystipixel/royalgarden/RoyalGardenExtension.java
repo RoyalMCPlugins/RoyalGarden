@@ -27,11 +27,13 @@ import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.garden.PresetLibrary;
 import com.mystipixel.royalgarden.garden.PresetService;
 import com.mystipixel.royalgarden.garden.Purchases;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.Sam;
 import com.mystipixel.royalgarden.garden.UnlockService;
 import com.mystipixel.royalgarden.garden.VisitorProtection;
 import com.mystipixel.royalgarden.garden.YamlWriter;
 import com.mystipixel.royalgarden.hooks.BazaarHook;
+import com.mystipixel.royalgarden.hooks.ContestsHook;
 import com.mystipixel.royalgarden.hooks.EconGuardHook;
 import com.mystipixel.royalgarden.hooks.RoyalGardenExpansion;
 import com.mystipixel.royalgarden.hooks.RoyalMayorsHook;
@@ -437,10 +439,15 @@ public final class RoyalGardenExtension extends Extension {
         owners.activate();
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
-        Purchases purchases = new Purchases(currency, host::purseBalance, new EconGuardHook(getLogger()));
+        EconGuardHook econGuard = new EconGuardHook(getLogger());
+        ContestsHook contests = new ContestsHook(getLogger());
+        Purchases purchases = new Purchases(currency, host::purseBalance, econGuard, contests, messages, getLogger());
+        RewardCommands.configure(player -> host.vault().isReady() ? host.vault().balance(player) : Double.NaN, econGuard,
+                task -> Bukkit.getScheduler().runTask(getPlugin(), task));
         UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
         PresetService presetService = new PresetService(config, messages, purchases, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
+        menu.setContests(contests);
         GardenTriggers.register(getLogger());
         this.sam = new Sam(getPlugin(), config, menu);
         this.protection = new GardenProtection(gardens, config, messages);

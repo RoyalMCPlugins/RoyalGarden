@@ -5,6 +5,7 @@ import com.mystipixel.royalskyblock.currency.Cost;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,7 @@ public final class GardenState {
     private long xp;
     private int levelPaid;
     private volatile String access;
+    private final Map<UUID, String> friends = new LinkedHashMap<>();
     private boolean readOnly;
 
     public GardenState(UUID owner) {
@@ -327,6 +329,11 @@ public final class GardenState {
 
     public void setAccess(String access) {
         this.access = access;
+    }
+
+    /** Players its owner lets in whatever {@link #access} says, by UUID, with their name when they were added. */
+    public Map<UUID, String> friends() {
+        return friends;
     }
 
     /** The highest level paid for, so a changed level curve pays none twice and skips none; 0 if not recorded yet. */

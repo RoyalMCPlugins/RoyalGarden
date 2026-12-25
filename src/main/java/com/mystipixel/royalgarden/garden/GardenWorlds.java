@@ -197,9 +197,9 @@ public final class GardenWorlds {
         return store.get(owner);
     }
 
-    /** Farmable plots owned, for placeholders; reads the file of a Garden that is not loaded. */
-    public int peekPlots(UUID owner) {
-        return store.peekPlots(owner);
+    /** See {@link GardenStore#summary}. */
+    public GardenStore.Summary summary(UUID owner) {
+        return store.summary(owner);
     }
 
     /**

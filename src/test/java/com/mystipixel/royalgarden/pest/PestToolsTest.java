@@ -87,11 +87,17 @@ class PestToolsTest {
         GardenState state = store.get(garden);
         assertNull(Access.parse(state.access()), "not chosen: the config decides");
         state.setAccess(Access.COOP.key());
+        UUID friend = UUID.randomUUID();
+        state.friends().put(friend, "Alex");
+        state.setXp(1234);
+        state.setLevelPaid(7);
         state.forceUnlock(0, 0);
         assertTrue(store.save(state));
         store = new GardenStore(data.toFile(), LOGGER, writer);
-        assertEquals(1, store.peekPlots(garden), "read without loading the Garden");
+        assertEquals(new GardenStore.Summary(1, 1234, 7), store.summary(garden), "read without loading the Garden");
         assertNull(store.peek(garden));
+        assertNull(store.summary(UUID.randomUUID()), "no Garden");
+        assertEquals(java.util.Map.of(friend, "Alex"), store.get(garden).friends());
         assertEquals(Access.COOP, Access.parse(store.get(garden).access()));
         writer.close();
     }

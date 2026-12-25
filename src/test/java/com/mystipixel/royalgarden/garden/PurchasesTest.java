@@ -1,5 +1,9 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.config.GardenConfig;
+import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.hooks.ContestsHook;
+import com.mystipixel.royalgarden.hooks.ContestsHook.Medal;
 import com.mystipixel.royalgarden.hooks.EconGuardHook;
 import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalskyblock.currency.CurrencyService;
@@ -7,11 +11,20 @@ import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.logging.Logger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -24,13 +37,14 @@ class PurchasesTest {
     private boolean unreadable;
     private final CurrencyService currency = mock(CurrencyService.class);
     private final EconGuardHook econGuard = mock(EconGuardHook.class);
+    private final ContestsHook contests = mock(ContestsHook.class);
     private final Player player = mock(Player.class);
     private final Purchases purchases = new Purchases(currency, who -> {
         if (unreadable) {
             throw new IllegalStateException("economy database is down");
         }
         return purse;
-    }, econGuard);
+    }, econGuard, contests, mock(Messages.class), Logger.getLogger("test"));
 
     @BeforeEach
     void setUp() {
@@ -95,5 +109,64 @@ class PurchasesTest {
     private void verifyNoReports() {
         verify(econGuard, org.mockito.Mockito.atLeast(0)).active();
         verifyNoMoreInteractions(econGuard);
+    }
+
+    private static final Cost MEDALS = new Cost("gold_medals", 3);
+    private final UUID id = UUID.randomUUID();
+    private final List<Purchases.Payment> answers = new ArrayList<>();
+
+    private CompletableFuture<Boolean> payMedals() {
+        CompletableFuture<Boolean> taken = new CompletableFuture<>();
+        when(player.getUniqueId()).thenReturn(id);
+        when(contests.hasMedals()).thenReturn(true);
+        when(contests.take(id, Medal.GOLD, 3)).thenReturn(taken);
+        purchases.pay(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat", answers::add);
+        return taken;
+    }
+
+    @Test
+    void medalsAreBoughtOnlyOnceTheyAreTaken() {
+        CompletableFuture<Boolean> taken = payMedals();
+        assertEquals(List.of(), answers);
+        purchases.pay(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat", answers::add);     // a double click
+        taken.complete(true);
+        assertEquals(List.of(Purchases.Payment.PAID), answers);
+        verify(contests, times(1)).take(id, Medal.GOLD, 3);
+        verify(currency, never()).charge(any(), any());
+        verifyNoReports();
+
+        when(contests.give(id, Medal.GOLD, 3)).thenReturn(CompletableFuture.completedFuture(true));
+        purchases.refund(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat");
+        verify(contests).give(id, Medal.GOLD, 3);
+    }
+
+    @Test
+    void refusedMedalsSayWhyAndCanBeTriedAgain() {
+        when(contests.count(id, Medal.GOLD)).thenReturn(2);
+        payMedals().complete(false);
+        when(contests.count(id, Medal.GOLD)).thenReturn(3);
+        payMedals().complete(false);
+        payMedals().completeExceptionally(new IllegalStateException("database is down"));
+        assertEquals(List.of(Purchases.Payment.SHORT, Purchases.Payment.FAILED, Purchases.Payment.FAILED), answers);
+    }
+
+    @Test
+    void medalsNeedRoyalContestsAndWholeAmounts() {
+        assertFalse(purchases.isForSale(MEDALS));
+        when(contests.hasMedals()).thenReturn(true);
+        assertTrue(purchases.isForSale(MEDALS));
+        assertFalse(purchases.isForSale(new Cost("gold_medals", 1.5)));
+        assertFalse(purchases.isForSale(GardenConfig.UNAVAILABLE));
+        assertTrue(purchases.isForSale(COINS));
+    }
+
+    @Test
+    void aHostCurrencyNamedLikeAMedalIsTheHosts() {
+        when(currency.isDefined("gold_medals")).thenReturn(true);
+        when(currency.canAfford(player, MEDALS)).thenReturn(true);
+        purchases.pay(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat", answers::add);
+        assertEquals(List.of(Purchases.Payment.PAID), answers);
+        verify(currency).charge(player, MEDALS);
+        verify(contests, never()).take(any(), any(), org.mockito.ArgumentMatchers.anyInt());
     }
 }

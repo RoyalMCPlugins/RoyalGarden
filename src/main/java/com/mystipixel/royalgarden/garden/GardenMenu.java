@@ -4,6 +4,7 @@ import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.hooks.ContestsHook;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.gui.menu.Menu;
 import com.willfp.eco.core.gui.menu.MenuBuilder;
@@ -37,6 +38,7 @@ public final class GardenMenu {
     private Consumer<Player> upgrades;
     private Consumer<Player> composter;
     private Consumer<Player> pests;
+    private ContestsHook contests;
     private ClearingService clearing;
     private java.util.function.Function<java.util.UUID, String[]> levelPlaceholders = owner -> new String[0];
     private Menu menu;
@@ -82,6 +84,12 @@ public final class GardenMenu {
 
     public void setPests(Consumer<Player> open) {
         this.pests = open;
+        this.menu = build();
+    }
+
+    /** Adds the button that opens RoyalContests, for as long as it is installed. */
+    public void setContests(ContestsHook contests) {
+        this.contests = contests;
         this.menu = build();
     }
 
@@ -132,6 +140,7 @@ public final class GardenMenu {
         button(builder, used, rows, "pests", 8, Material.IRON_SWORD, pests);
 
         ItemStack filler = filler();
+        contestsButton(builder, used, rows, filler == null ? new ItemStack(Material.AIR) : filler);
         if (filler != null) {
             for (int row = 1; row <= rows; row++) {
                 for (int column = 1; column <= 9; column++) {
@@ -156,6 +165,19 @@ public final class GardenMenu {
         }
         builder.setSlot(rows, column, Slot.builder(ItemSpec.build(section(items(), key), fallback))
                 .onLeftClick((event, slot, clicked) -> open.accept((Player) event.getWhoClicked()))
+                .build());
+        used[rows][column] = true;
+    }
+
+    // Decided per viewer: RoyalContests starts after RoyalSkyblock, and may be unloaded.
+    private void contestsButton(MenuBuilder builder, boolean[][] used, int rows, ItemStack otherwise) {
+        int column = Math.clamp(config.yaml().getInt("menu.items.contests.column", 2), 1, 9);
+        if (contests == null || used[rows][column] || !config.yaml().getBoolean("menu.items.contests.enabled", true)) {
+            return;
+        }
+        ItemStack icon = ItemSpec.build(section(items(), "contests"), Material.GOLD_INGOT);
+        builder.setSlot(rows, column, Slot.builder((player, shown) -> contests.opensFor(player) ? icon : otherwise)
+                .onLeftClick((event, slot, clicked) -> contests.open((Player) event.getWhoClicked()))
                 .build());
         used[rows][column] = true;
     }

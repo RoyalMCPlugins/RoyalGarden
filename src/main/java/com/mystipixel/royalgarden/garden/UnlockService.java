@@ -296,10 +296,8 @@ public final class UnlockService {
         }
         String[] placeholders = {"%player%", player.getName(), "%uuid%", player.getUniqueId().toString(),
                 "%plot%", plot, "%count%", count, "%purchase%", String.valueOf(purchase)};
-        for (String command : terms.commands()) {
-            String line = Messages.fill(command, placeholders);
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), line.startsWith("/") ? line.substring(1) : line);
-        }
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.PLOT, plot,
+                Messages.fillAll(terms.commands(), placeholders));
         for (String line : terms.messages()) {
             player.sendMessage(com.mystipixel.royalskyblock.util.Text.color(Messages.fill(line, placeholders)));
         }

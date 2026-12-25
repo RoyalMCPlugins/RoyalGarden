@@ -7,6 +7,7 @@ import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenLayout;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.garden.Purchases;
@@ -679,9 +680,8 @@ public final class PestService implements Listener {
         if (type != null) {
             add(type.rewards(), commands, lines);
         }
-        for (String command : commands) {
-            dispatch(Messages.fill(command, placeholders));
-        }
+        RewardCommands.run(GardenOwners.playerOf(id), GardenOwners.nameOf(id), RewardCommands.Kind.PEST, typeId,
+                Messages.fillAll(commands, placeholders));
         for (String line : lines) {
             killer.sendMessage(Text.color(Messages.fill(line, placeholders)));
         }

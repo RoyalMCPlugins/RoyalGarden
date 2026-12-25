@@ -2,6 +2,7 @@ package com.mystipixel.royalgarden.upgrade;
 
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.MilestoneConfig;
 import com.mystipixel.royalgarden.milestone.MilestoneCrop;
@@ -93,40 +94,52 @@ public final class UpgradeService {
 
     public String display(Cost cost) {
         return cost == null ? messages.raw("upgrade-maxed")
-                : com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : !currency.isForSale(cost) ? messages.raw("cost-unavailable")
                 : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
-    /** Returns whether it went through. */
-    public boolean buy(Player player, MilestoneCrop crop) {
+    /** @param done run once it went through, which with medals is a moment later */
+    public void buy(Player player, MilestoneCrop crop, Runnable done) {
         UUID owner = GardenOwners.ofOrTell(player);
         if (owner == null) {
-            return false;
+            return;
         }
         if (!config.enabled()) {
             messages.send(player, "upgrades-disabled");
-            return false;
+            return;
         }
         if (store.readOnly(owner)) {
             messages.send(player, "upgrade-unreadable");
-            return false;
+            return;
         }
         Cost cost = nextCost(owner, crop);
         if (cost == null) {
             messages.send(player, "upgrade-maxed-message", placeholders(owner, crop));
-            return false;
+            return;
         }
-        String[] before = placeholders(owner, crop);
-        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
+        if (!currency.isForSale(cost)) {
             messages.send(player, "not-for-sale");
-            return false;
+            return;
         }
-        if (!currency.canAfford(player, cost)) {
-            messages.send(player, "upgrade-cannot-afford", before);
-            return false;
-        }
-        if (!currency.charge(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id())) {
-            messages.send(player, "payment-failed");
+        currency.pay(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id(), payment -> {
+            switch (payment) {
+                case SHORT -> messages.send(player, "upgrade-cannot-afford", placeholders(owner, crop));
+                case FAILED -> messages.send(player, "payment-failed");
+                case PAID -> {
+                    if (bought(player, owner, crop, cost)) {
+                        done.run();
+                    }
+                }
+            }
+        });
+    }
+
+    private boolean bought(Player player, UUID owner, MilestoneCrop crop, Cost cost) {
+        // paying can take a moment, and anything may have changed meanwhile
+        if (!owner.equals(GardenOwners.of(player)) || !config.enabled() || store.readOnly(owner)
+                || !cost.equals(nextCost(owner, crop))) {
+            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id());
+            messages.send(player, "payment-refunded");
             return false;
         }
         int reached = level(owner, crop) + 1;
@@ -144,7 +157,7 @@ public final class UpgradeService {
             player.playSound(player.getLocation(), sound.trim().toLowerCase(Locale.ROOT), 1f, 1f);
         }
         xp.give(owner, config.gardenXp(reached));
-        runRewards(player, reached, after);
+        runRewards(player, crop, reached, after);
         return true;
     }
 
@@ -158,7 +171,7 @@ public final class UpgradeService {
         return done;
     }
 
-    private void runRewards(Player player, int level, String[] placeholders) {
+    private void runRewards(Player player, MilestoneCrop crop, int level, String[] placeholders) {
         ConfigurationSection rewards = config.rewards();
         if (rewards == null) {
             return;
@@ -167,10 +180,8 @@ public final class UpgradeService {
         List<String> lines = new ArrayList<>(rewards.getStringList("every-level.messages"));
         commands.addAll(rewards.getStringList("by-level." + level + ".commands"));
         lines.addAll(rewards.getStringList("by-level." + level + ".messages"));
-        for (String command : commands) {
-            String filled = Messages.fill(command, placeholders);
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), filled.startsWith("/") ? filled.substring(1) : filled);
-        }
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.UPGRADE,
+                crop.id() + " level " + level, Messages.fillAll(commands, placeholders));
         for (String line : lines) {
             player.sendMessage(Text.color(Messages.fill(line, placeholders)));
         }

@@ -1,3 +1,19 @@
+## 2026.52.1 - 2026-12-25
+
+### Before you update
+- Back up your Garden worlds and data first.
+- Your config files are not changed. New settings and messages use their built-in defaults until you add them by hand.
+- With RoyalContests installed, the desk now shows a "Farming Contests" button. To hide it, add `enabled: false` under `menu.items.contests` in `config.yml`.
+- If you go back to 2026.52.0, the friends lists are lost, and levels that cost medals are not for sale.
+- RoyalGarden does not support several servers yet. RoyalSkyblock 2026.52.2 keeps its new `network.enabled` off while RoyalGarden is installed.
+
+### Features
+- Friends lists: `/garden access add <player>`, `remove <player>` and `list`. Friends may visit whatever the Garden's access is set to. Each Garden has its own list, with up to 50 friends (`visiting.max-friends`, 0 is no limit). Visiting itself is still off by default (`visiting.enabled`).
+- The Farming Contests button opens the RoyalContests menu for players with `royalcontests.menu`.
+- Crop and Composter upgrades can cost contest medals: write `2 gold_medals`, `5 silver_medals` or `10 bronze_medals` in their `costs`. This needs RoyalContests 2026.52.0 or newer; without it those levels are not for sale. Medals do not work for plots, presets, sprays and traps.
+- `%royalgarden_level%` and `%royalgarden_xp%` also work for offline players, so leaderboards keep them.
+- Coins paid by the Garden's reward commands are reported to EconGuard when it is installed.
+
 ## 2026.52.0 - 2026-12-24
 
 ### Before you update

@@ -440,9 +440,10 @@ public final class RoyalGardenExtension extends Extension {
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
         EconGuardHook econGuard = new EconGuardHook(getLogger());
-        ContestsHook contests = new ContestsHook(getLogger());
+        ContestsHook contests = new ContestsHook(getLogger(), (player, command) ->
+                com.mystipixel.royalskyblock.listener.CommandGateListener.refuse(host, player, command));
         Purchases purchases = new Purchases(currency, host::purseBalance, econGuard, contests, messages, getLogger());
-        RewardCommands.configure(player -> host.vault().isReady() ? host.vault().balance(player) : Double.NaN, econGuard,
+        RewardCommands.configure(player -> balance(host, player), econGuard,
                 task -> Bukkit.getScheduler().runTask(getPlugin(), task));
         UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
         PresetService presetService = new PresetService(config, messages, purchases, gardens, getLogger());
@@ -579,7 +580,8 @@ public final class RoyalGardenExtension extends Extension {
         pestHolders.register();
         schedulePests();
 
-        this.visits = new GardenVisits(config, messages, gardens, () -> evacuationPoint(host));
+        this.visits = new GardenVisits(config, messages, gardens, () -> evacuationPoint(host),
+                task -> Bukkit.getScheduler().runTask(getPlugin(), task));
         followOwners(host, data, presetService, levels, milestones);
         openGardens();
 
@@ -628,6 +630,16 @@ public final class RoyalGardenExtension extends Extension {
         getLogger().info("Ready: /" + gardenCommand.getName() + ", /" + deskCommand.getName()
                 + ", Sam at the desk, " + GardenLayout.grid() + "×" + GardenLayout.grid()
                 + " plots of " + GardenLayout.plotSize() + ".");
+    }
+
+    // NaN when it can't be told
+    private static double balance(RoyalSkyblockPlugin host, org.bukkit.OfflinePlayer player) {
+        try {
+            return host.vault().isReady() ? host.vault().balance(player) : Double.NaN;
+        } catch (LinkageError olderHost) {             // 2026.52 can only tell for online players
+            return player instanceof org.bukkit.entity.Player online ? host.purseBalance(online)
+                    : player.getPlayer() != null ? host.purseBalance(player.getPlayer()) : Double.NaN;
+        }
     }
 
     // RoyalSkyblock's profile manager, or null while the host has none

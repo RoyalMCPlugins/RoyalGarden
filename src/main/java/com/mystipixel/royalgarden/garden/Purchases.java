@@ -83,7 +83,21 @@ public final class Purchases {
             warnOnce("'" + cost.amount() + " " + cost.currency() + "' is not a price: medals are whole. Not for sale.");
             return false;
         }
-        return contests.hasMedals();
+        if (!contests.hasMedals()) {
+            warnOnce("Something costs " + cost.currency() + ", which needs a RoyalContests with medals to spend: not"
+                    + " for sale.");
+            return false;
+        }
+        return true;
+    }
+
+    /** Tells the player why {@link #isForSale} said no. */
+    public void refuse(Player player, Cost cost) {
+        if (medal(cost) != null) {
+            messages.send(player, "medals-not-taken");
+        } else {
+            messages.send(player, "not-for-sale");
+        }
     }
 
     /**
@@ -111,7 +125,8 @@ public final class Purchases {
             then.accept(Boolean.TRUE.equals(taken) ? Payment.PAID
                     : contests.count(id, medal) < amount ? Payment.SHORT : Payment.FAILED);
         }).exceptionally(failure -> {
-            logger.log(Level.SEVERE, "Buying " + kind.action + " " + item + " for medals failed", failure);
+            logger.log(Level.SEVERE, player.getName() + " (" + id + ") paying " + amount + " " + cost.currency()
+                    + " for " + kind.action + " " + item + " ended in an error; check what they have", failure);
             return null;
         });
     }
@@ -164,17 +179,31 @@ public final class Purchases {
         return true;
     }
 
-    public void refund(Player player, Cost cost, Kind kind, String item) {
+    /**
+     * Gives back what {@link #pay} took.
+     *
+     * @param refunded run once it is back; if medals can't be given back, the player is sent to staff instead
+     */
+    public void refund(Player player, Cost cost, Kind kind, String item, Runnable refunded) {
         Medal medal = medal(cost);
-        if (medal != null) {
-            contests.give(player.getUniqueId(), medal, (int) cost.amount()).whenComplete((given, failure) -> {
-                if (!Boolean.TRUE.equals(given)) {
-                    logger.warning("Could not give " + player.getName() + " back " + (int) cost.amount() + " "
-                            + cost.currency() + " paid for " + kind.action + " " + item + ".");
-                }
-            });
+        if (medal == null) {
+            refund(player, cost, kind, item);
+            refunded.run();
             return;
         }
+        UUID id = player.getUniqueId();
+        contests.give(id, medal, (int) cost.amount()).whenComplete((given, failure) -> {
+            if (Boolean.TRUE.equals(given)) {
+                refunded.run();
+                return;
+            }
+            logger.log(Level.SEVERE, "Could not give " + player.getName() + " (" + id + ") back " + (int) cost.amount()
+                    + " " + cost.currency() + " paid for " + kind.action + " " + item, failure);
+            messages.send(player, "medals-refund-failed");
+        });
+    }
+
+    public void refund(Player player, Cost cost, Kind kind, String item) {
         if (!reported(cost)) {
             currency.refund(player, cost);
             return;

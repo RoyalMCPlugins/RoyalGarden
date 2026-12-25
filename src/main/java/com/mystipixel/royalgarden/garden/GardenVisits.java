@@ -10,10 +10,14 @@ import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
 /**
@@ -50,10 +54,15 @@ public final class GardenVisits {
     private final Messages messages;
     private final GardenWorlds worlds;
     private final Supplier<Location> elsewhere;
+    private final Executor mainThread;
+    // whose friend is being looked up
+    private final Set<UUID> looking = new HashSet<>();
     // visitor -> the Garden /garden visit took them to
     private final Map<UUID, UUID> guests = new HashMap<>();
 
-    public GardenVisits(GardenConfig config, Messages messages, GardenWorlds worlds, Supplier<Location> elsewhere) {
+    public GardenVisits(GardenConfig config, Messages messages, GardenWorlds worlds, Supplier<Location> elsewhere,
+                        Executor mainThread) {
+        this.mainThread = mainThread;
         this.config = config;
         this.messages = messages;
         this.worlds = worlds;
@@ -151,13 +160,37 @@ public final class GardenVisits {
 
     // Anyone who has played here can be added, online or not.
     private void addFriend(Player owner, UUID garden, String typed) {
-        GardenState state = editable(owner, garden, typed);
-        if (state == null) {
+        if (editable(owner, garden, typed) == null) {
             return;
         }
-        OfflinePlayer friend = Bukkit.getOfflinePlayerIfCached(typed);
-        if (friend == null) {
-            messages.send(owner, "visiting-friend-unknown", "%player%", typed);
+        OfflinePlayer known = Bukkit.getOfflinePlayerIfCached(typed);
+        if (known != null) {
+            addFriend(owner, garden, typed, known);
+            return;
+        }
+        // the server only remembers recent names; asking for an older one blocks, so not on this thread
+        if (!looking.add(owner.getUniqueId())) {
+            return;
+        }
+        CompletableFuture.supplyAsync(() -> {
+            OfflinePlayer found = Bukkit.getOfflinePlayer(typed);
+            return found.hasPlayedBefore() ? found : null;
+        }).whenCompleteAsync((found, failure) -> {
+            looking.remove(owner.getUniqueId());
+            if (!garden.equals(GardenOwners.of(owner))) {
+                return;                                // left, or switched to another profile
+            }
+            if (found == null) {
+                messages.send(owner, "visiting-friend-unknown", "%player%", typed);
+            } else {
+                addFriend(owner, garden, typed, found);
+            }
+        }, mainThread);
+    }
+
+    private void addFriend(Player owner, UUID garden, String typed, OfflinePlayer friend) {
+        GardenState state = editable(owner, garden, typed);
+        if (state == null) {
             return;
         }
         UUID id = friend.getUniqueId();

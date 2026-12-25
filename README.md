@@ -161,8 +161,8 @@ Costs use RoyalSkyblock's own `currencies:` (Vault coins, EcoBits gems, any plac
 currency), written as `5000 coins`. With [EconGuard](https://github.com/RoyalMCPlugins/EconGuard) installed,
 the coins spent on plots, presets, crop and Composter upgrades, sprays and traps show up in its ledger under
 the `garden` source, and so do refunds. Coins paid by reward commands are there too, as `level-reward`,
-`milestone-reward`, `visitor-reward`, `pest-reward`, `composter-reward`, `plot-reward`, `clearing-reward` and
-`upgrade-reward`: the amount is what the player's balance gained while the commands ran, so a command that pays
+`milestone-reward`, `visitor-reward`, `pest-reward`, `composter-reward`, `plot-reward`, `clearing-reward`,
+`upgrade-reward`, and `copper` where `copper.give-command` pays coins: the amount is what the player's balance gained while the commands ran, so a command that pays
 later is not seen. It is optional and there is nothing to enable.
 
 With [RoyalContests](https://github.com/RoyalMCPlugins/RoyalContests) installed, the desk has a **Farming Contests**

@@ -94,6 +94,7 @@ public final class GardenStore {
 
     /** Forget the cached copy; every change is already saved or queued, so the next {@link #get} reads it back. */
     public void unload(UUID owner) {
+        peeked.forget(owner);
         cache.remove(owner);
     }
 
@@ -310,6 +311,7 @@ public final class GardenStore {
      * renamed, not deleted, so a reset on the wrong player can be undone.
      */
     public void reset(UUID owner) {
+        peeked.forget(owner);
         cache.remove(owner);
         File file = fileFor(owner);
         writer.flush(file.toPath());

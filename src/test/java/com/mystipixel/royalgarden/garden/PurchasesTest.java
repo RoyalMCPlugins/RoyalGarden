@@ -135,9 +135,13 @@ class PurchasesTest {
         verify(currency, never()).charge(any(), any());
         verifyNoReports();
 
-        when(contests.give(id, Medal.GOLD, 3)).thenReturn(CompletableFuture.completedFuture(true));
-        purchases.refund(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat");
-        verify(contests).give(id, Medal.GOLD, 3);
+        int[] back = {0};
+        when(contests.give(id, Medal.GOLD, 3)).thenReturn(CompletableFuture.completedFuture(false),
+                CompletableFuture.completedFuture(true));
+        purchases.refund(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat", () -> back[0]++);
+        assertEquals(0, back[0], "not back: the player must not be told so");
+        purchases.refund(player, MEDALS, Purchases.Kind.CROP_UPGRADE, "wheat", () -> back[0]++);
+        assertEquals(1, back[0]);
     }
 
     @Test

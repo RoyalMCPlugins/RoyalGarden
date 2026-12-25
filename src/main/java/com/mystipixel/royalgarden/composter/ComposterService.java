@@ -351,7 +351,7 @@ public final class ComposterService {
             return;
         }
         if (!currency.isForSale(cost)) {
-            messages.send(player, "not-for-sale");
+            currency.refuse(player, cost);
             return;
         }
         currency.pay(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(), payment -> {
@@ -373,8 +373,8 @@ public final class ComposterService {
         // paying can take a moment, and anything may have changed meanwhile
         if (!owner.equals(GardenOwners.of(player)) || !config.enabled() || store.readOnly(owner)
                 || !cost.equals(nextCost(store.get(owner), upgrade))) {
-            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key());
-            messages.send(player, "payment-refunded");
+            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(),
+                    () -> messages.send(player, "payment-refunded"));
             return false;
         }
         // Catch up at the old speed and cost before the new level changes them.
@@ -385,8 +385,8 @@ public final class ComposterService {
         data.setLevel(upgrade.key(), reached);
         if (!store.save(owner)) {
             data.setLevel(upgrade.key(), was);
-            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key());
-            messages.send(player, "payment-refunded");
+            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(),
+                    () -> messages.send(player, "payment-refunded"));
             return false;
         }
         String[] after = append(upgradePlaceholders(owner, upgrade), "%cost%", display(cost));

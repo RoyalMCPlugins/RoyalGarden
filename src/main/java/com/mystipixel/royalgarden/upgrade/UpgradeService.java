@@ -118,7 +118,7 @@ public final class UpgradeService {
             return;
         }
         if (!currency.isForSale(cost)) {
-            messages.send(player, "not-for-sale");
+            currency.refuse(player, cost);
             return;
         }
         currency.pay(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id(), payment -> {
@@ -138,15 +138,15 @@ public final class UpgradeService {
         // paying can take a moment, and anything may have changed meanwhile
         if (!owner.equals(GardenOwners.of(player)) || !config.enabled() || store.readOnly(owner)
                 || !cost.equals(nextCost(owner, crop))) {
-            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id());
-            messages.send(player, "payment-refunded");
+            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id(),
+                    () -> messages.send(player, "payment-refunded"));
             return false;
         }
         int reached = level(owner, crop) + 1;
         if (!store.set(owner, crop.id(), reached)) {
             // readOnly was checked above, so this is the save failing (logged); the level is unchanged
-            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id());
-            messages.send(player, "save-failed-refunded");
+            currency.refund(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id(),
+                    () -> messages.send(player, "save-failed-refunded"));
             return false;
         }
         changed.accept(player);

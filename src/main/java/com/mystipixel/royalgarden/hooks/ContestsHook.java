@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiPredicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -41,12 +42,15 @@ public class ContestsHook {
     private static final String MENU_PERMISSION = "royalcontests.menu";
 
     private final Logger logger;
+    private final BiPredicate<Player, String> refused;
     private Plugin resolvedFor;
     private Method medals;
     private Method take;
     private Method give;
 
-    public ContestsHook(Logger logger) {
+    /** @param refused whether the player's gamemode blocks this command; if so it has told them */
+    public ContestsHook(Logger logger, BiPredicate<Player, String> refused) {
+        this.refused = refused;
         this.logger = logger;
     }
 
@@ -56,7 +60,7 @@ public class ContestsHook {
     }
 
     public void open(Player player) {
-        if (opensFor(player)) {
+        if (opensFor(player) && !refused.test(player, "contests")) {
             player.performCommand("royalcontests:contests");
         }
     }

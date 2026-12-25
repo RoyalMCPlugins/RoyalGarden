@@ -125,6 +125,9 @@ public final class GardenWorlds {
         }
         queue.cancel(name);                            // rebuilds stay pending and go on after the next load
         for (Player player : world.getPlayers()) {
+            if (player.isDead()) {
+                player.spigot().respawn();             // can't be moved from the death screen
+            }
             player.leaveVehicle();
             player.teleport(evacuateTo);
         }
@@ -447,6 +450,10 @@ public final class GardenWorlds {
                     })
                     .thenCompose(world -> onMain(() -> {
                         if (holds != null) {
+                            if (!holds.records().ready(owner)) {
+                                track(name, worlds.unloadIsland(name, false));
+                                throw new IllegalStateException("another server took the Garden while it was opened");
+                            }
                             holds.records().worldSaved(owner);
                         }
                         prepare(world);

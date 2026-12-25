@@ -68,8 +68,9 @@ public final class MilestoneService {
             tierAfter = tierBefore;                    // paid with the first harvest after it can be saved
         }
         store.setPaidTier(id, crop.id(), Math.max(tierBefore, tierAfter));
-        if (tierAfter > tierBefore) {
-            store.save(id);                            // on its way to disk before it is paid
+        if (tierAfter > tierBefore && !store.saveNow(id)) {
+            tierAfter = tierBefore;                    // not saved, not paid
+            store.setPaidTier(id, crop.id(), tierBefore);
         }
         for (int tier = tierBefore + 1; tier <= tierAfter; tier++) {
             reach(player, crop, tier, after);

@@ -53,7 +53,8 @@ public final class StorageMove {
     // names the move whose files are still to be renamed or put in place
     private static final String MOVING = "storage-moving.txt";
     private static final String EXPORTING = "exporting";
-    private static final String MOVED_BY = "last-move";
+    // meta key of a move that was committed
+    private static final String MOVE = "move:";
     private static final int BATCH = 200;
 
     private final SqlSettings settings;
@@ -123,7 +124,7 @@ public final class StorageMove {
                         + " To share Gardens, set world.slime-data-source to mysql in RoyalSkyblock's config.yml on every"
                         + " server and copy that server's worlds with /is admin worlds copy");
             }
-            finishMove(link.transaction(c -> GardenDatabase.meta(c, MOVED_BY)));
+            settleLast(link);
             boolean files = hasFiles(folder);
             String imported = link.transaction(c -> GardenDatabase.meta(c, GardenDatabase.IMPORTED));
             boolean exported = link.transaction(GardenDatabase::isExported);
@@ -210,8 +211,7 @@ public final class StorageMove {
         Local local = read(worlds);
         logger.info("Moving " + local.rows().size() + " Garden(s) from this server's files to the database "
                 + settings.where() + "; /garden is closed until that is done.");
-        clear(folder.toPath().resolve(EXPORTING));
-        String token = startMove();
+        String token = startMove(false);
         try {
             link.transaction(c -> {
                 lock(c);
@@ -233,14 +233,14 @@ public final class StorageMove {
                 }
                 compare(c, local);
                 GardenDatabase.setMeta(c, GardenDatabase.IMPORTED, String.valueOf(GardenDatabase.now(c)));
-                GardenDatabase.setMeta(c, MOVED_BY, token);
+                GardenDatabase.setMeta(c, MOVE + token, server);
                 GardenDatabase.setExported(c, false);
                 return null;
             });
         } catch (SQLException | RuntimeException failed) {
-            throw why(failed);
+            settleFailed(failed);
         }
-        finishMove(token);
+        finishMove(true);
         List<UUID> without = local.rows().stream().filter(row -> row.world() && !worlds.contains(row.garden()))
                 .map(GardenRow::garden).toList();
         if (!without.isEmpty()) {
@@ -257,13 +257,15 @@ public final class StorageMove {
      * nothing was ever done with.
      */
     public Imported addFiles(Set<UUID> worlds) throws SQLException, IOException, RefusedException {
+        try (Link link = new Link(settings)) {
+            settleLast(link);
+        }
         if (!hasFiles(folder)) {
             throw new RefusedException("there are no Garden files on this server");
         }
         Local local = read(worlds);
-        clear(folder.toPath().resolve(EXPORTING));
-        String token = startMove();
         List<UUID> skipped = new ArrayList<>();
+        String token = startMove(false);
         try (Link link = new Link(settings)) {
             link.transaction(c -> {
                 skipped.clear();
@@ -280,13 +282,13 @@ public final class StorageMove {
                     put(c, row, local.texts().getOrDefault(row.garden(), Map.of()),
                             versions.getOrDefault(row.garden(), Map.of()));
                 }
-                GardenDatabase.setMeta(c, MOVED_BY, token);
+                GardenDatabase.setMeta(c, MOVE + token, server);
                 return null;
             });
         } catch (SQLException | RuntimeException failed) {
-            throw why(failed);
+            settleFailed(failed);
         }
-        finishMove(token);
+        finishMove(true);
         if (!skipped.isEmpty()) {
             logger.warning("Not added, because the database has a Garden for that player and profile already: " + skipped
                     + ". Their files are kept with " + MIGRATED + " behind the names of their folders.");
@@ -295,7 +297,7 @@ public final class StorageMove {
     }
 
     // Whether the row can go in. Takes an unused Garden out of its way.
-    private static boolean makeRoom(Connection c, GardenRow row, Set<UUID> open) throws SQLException {
+    private boolean makeRoom(Connection c, GardenRow row, Set<UUID> open) throws SQLException {
         for (GardenRow there : GardenDatabase.ofPlayer(c, row.player())) {
             boolean same = there.garden().equals(row.garden());
             boolean sameProfile = row.profile() != null && row.profile().equals(there.profile());
@@ -310,6 +312,11 @@ public final class StorageMove {
                 throw new RefusedNow("Garden " + there.garden() + " is open on a server. Try again while the players"
                         + " whose Gardens are in the files are offline");
             }
+            Host host = GardenDatabase.lockOrAdd(c, there.garden());
+            if (!host.isFree() && host.age() < takeOverAfter) {
+                throw new RefusedNow("Garden " + there.garden() + " was opened just now. Try again");
+            }
+            GardenDatabase.run(c, "UPDATE royalgarden_hosts SET epoch = epoch + 1 WHERE garden = ?", there.garden());
             GardenDatabase.gone(c, there.garden());
         }
         return GardenDatabase.row(c, row.garden()) == null
@@ -395,16 +402,19 @@ public final class StorageMove {
      * Nobody may have a Garden open anywhere. Returns how many Gardens.
      */
     public int export() throws SQLException, IOException, RefusedException {
+        try (Link link = new Link(settings)) {
+            settleLast(link);
+        }
         if (hasFiles(folder)) {
             throw new RefusedException("this server has Garden files already; move " + INDEX + " and the folders gardens,"
                     + " milestones, visitors, upgrades, composter and pests somewhere else first");
         }
         File into = new File(folder, EXPORTING);
-        clear(into.toPath());
-        String token = startMove();
+        String token = startMove(true);
         int[] count = new int[1];
         try (Link link = new Link(settings)) {
             link.transaction(c -> {
+                lock(c);
                 if (GardenDatabase.isExported(c)) {
                     throw new RefusedNow("the Gardens were moved out of the database already");
                 }
@@ -415,13 +425,13 @@ public final class StorageMove {
                 } catch (IOException failed) {
                     throw new RefusedNow("the files could not be written: " + failed);
                 }
-                GardenDatabase.setMeta(c, MOVED_BY, token);
+                GardenDatabase.setMeta(c, MOVE + token, server);
                 return null;
             });
         } catch (SQLException | RuntimeException failed) {
-            throw why(failed);
+            settleFailed(failed);
         }
-        finishMove(token);
+        finishMove(true);
         return count[0];
     }
 
@@ -452,21 +462,61 @@ public final class StorageMove {
 
     // ---- the files of a move ----
 
-    private String startMove() throws IOException {
+    private String startMove(boolean out) throws IOException {
+        clear(folder.toPath().resolve(EXPORTING));
         String token = UUID.randomUUID().toString();
-        Files.writeString(folder.toPath().resolve(MOVING), token);
+        Files.writeString(folder.toPath().resolve(MOVING), token + "\n" + (out ? "out" : "in") + "\n");
         return token;
     }
 
-    /** The database has a move of ours: gives the files their new names, also after a crash in between. */
-    private void finishMove(@Nullable String done) throws IOException {
+    private List<String> moving() throws IOException {
+        Path moving = folder.toPath().resolve(MOVING);
+        return Files.exists(moving) ? Files.readAllLines(moving) : List.of();
+    }
+
+    /** Finishes or undoes what is left of a move, whichever the database says. */
+    private void settleLast(Link link) throws SQLException, IOException {
+        List<String> moving = moving();
+        if (!moving.isEmpty()) {
+            finishMove(link.transaction(c -> {
+                lock(c);                               // a commit whose answer got lost may still be under way
+                return GardenDatabase.meta(c, MOVE + moving.getFirst().trim()) != null;
+            }));
+        } else {
+            clear(folder.toPath().resolve(EXPORTING));
+        }
+    }
+
+    /** Returns if the move was committed after all, and throws if it was not. */
+    private void settleFailed(Exception failed) throws SQLException, IOException, RefusedException {
+        boolean done = false;
+        try (Link link = new Link(settings)) {
+            String token = moving().isEmpty() ? "" : moving().getFirst().trim();
+            done = link.transaction(c -> {
+                lock(c);
+                return GardenDatabase.meta(c, MOVE + token) != null;
+            });
+            if (!done) {
+                finishMove(false);
+            }
+        } catch (SQLException unknown) {
+            failed.addSuppressed(unknown);             // settled by the next start that reaches the database
+        }
+        if (!done) {
+            throw why(failed);
+        }
+    }
+
+    /** The database has our move: gives the files their new names, also after a crash in between. */
+    private void finishMove(boolean done) throws IOException {
         Path moving = folder.toPath().resolve(MOVING);
         if (!Files.exists(moving)) {
             return;
         }
-        if (Files.readString(moving).trim().equals(done)) {
+        List<String> lines = moving();
+        if (done) {
             Path exported = folder.toPath().resolve(EXPORTING);
-            boolean out = Files.exists(exported);
+            boolean out = lines.size() > 1 && lines.get(1).trim().equals("out");
             for (String name : names()) {
                 Path from = (out ? exported : folder.toPath()).resolve(name);
                 if (!Files.exists(from)) {

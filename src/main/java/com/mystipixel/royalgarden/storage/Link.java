@@ -17,7 +17,7 @@ final class Link implements AutoCloseable {
     private static final int ATTEMPTS = 4;
 
     private final SqlSettings settings;
-    private Connection open;
+    private volatile Connection open;
 
     Link(SqlSettings settings) {
         this.settings = settings;
@@ -58,6 +58,8 @@ final class Link implements AutoCloseable {
             fresh.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             fresh.setAutoCommit(false);
             try (Statement statement = fresh.createStatement()) {
+                // UNIX_TIMESTAMP(NOW(3)) would jump by an hour where clocks are changed twice a year
+                statement.execute("SET SESSION time_zone = '+00:00'");
                 statement.execute("SET SESSION innodb_lock_wait_timeout = 10");
             }
         } catch (SQLException failed) {
@@ -73,6 +75,18 @@ final class Link implements AutoCloseable {
             connection.rollback();
         } catch (SQLException broken) {
             close();
+        }
+    }
+
+    /** Ends what is running now, from another thread. */
+    void abort() {
+        Connection now = open;
+        if (now != null) {
+            try {
+                now.abort(Runnable::run);
+            } catch (SQLException ignored) {
+                // it is gone either way
+            }
         }
     }
 

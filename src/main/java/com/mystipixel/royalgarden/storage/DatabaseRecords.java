@@ -26,6 +26,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -105,6 +106,8 @@ public final class DatabaseRecords implements GardenRecords {
         private long heldSince;
         private GardenRow row;
         private boolean world;
+        // its world was saved, and the database has yet to be told
+        private boolean worldUnsent;
         private final Map<Kind, Rec> records = new EnumMap<>(Kind.class);
         private CompletableFuture<Claim> claiming = new CompletableFuture<>();
         private final CompletableFuture<Void> over = new CompletableFuture<>();
@@ -141,6 +144,7 @@ public final class DatabaseRecords implements GardenRecords {
     private final Map<UUID, Peek> peeks = new ConcurrentHashMap<>();
     private final Map<UUID, Long> peekUsed = new ConcurrentHashMap<>();
     private final Set<UUID> toPeek = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean peeking = new AtomicBoolean();
 
     private final Link workLink;
     private final Link beatLink;
@@ -428,7 +432,14 @@ public final class DatabaseRecords implements GardenRecords {
             return;
         }
         try {
+            boolean world;
+            synchronized (hold) {
+                world = hold.worldUnsent;
+            }
             workLink.transaction(c -> {
+                if (world && GardenDatabase.isOurs(GardenDatabase.lock(c, hold.garden), self, hold.epoch)) {
+                    GardenDatabase.world(c, hold.garden, true);
+                }
                 GardenDatabase.free(c, hold.garden, self, hold.epoch);
                 return null;
             });
@@ -457,6 +468,9 @@ public final class DatabaseRecords implements GardenRecords {
     }
 
     private void lost(Hold hold) {
+        if (holds.get(hold.garden) != hold) {
+            return;                                    // released, and perhaps taken again since
+        }
         List<Spool.Unsent> unsent = new ArrayList<>();
         synchronized (hold) {
             if (hold.state != State.HELD && hold.state != State.RELEASING) {
@@ -501,6 +515,11 @@ public final class DatabaseRecords implements GardenRecords {
             unreachable(failed);
             return;
         }
+        ours.forEach((garden, epoch) -> {
+            if (!holds.containsKey(garden)) {
+                onWork(() -> freeUnused(garden, epoch));
+            }
+        });
         for (Hold hold : holds.values()) {
             boolean gone;
             synchronized (hold) {
@@ -518,6 +537,21 @@ public final class DatabaseRecords implements GardenRecords {
                 // a release that finished meanwhile looks the same from here, so the work thread decides
                 onWork(() -> check(hold));
             }
+        }
+    }
+
+    // The database says we have it and we don't: the answer to our claim got lost.
+    private void freeUnused(UUID garden, long epoch) {
+        if (holds.containsKey(garden)) {
+            return;                                    // being claimed again; that comes after this
+        }
+        try {
+            workLink.transaction(c -> {
+                GardenDatabase.free(c, garden, self, epoch);
+                return null;
+            });
+        } catch (SQLException failed) {
+            unreachable(failed);
         }
     }
 
@@ -885,15 +919,22 @@ public final class DatabaseRecords implements GardenRecords {
         long now = System.currentTimeMillis();
         peekUsed.put(garden, now);
         Peek peek = peeks.get(garden);
-        if ((peek == null || now - peek.at() > PEEK_MILLIS) && started && !closing && toPeek.add(garden)
-                && toPeek.size() == 1) {
-            try {
-                bulk.schedule(this::fetchPeeks, 50, TimeUnit.MILLISECONDS);
-            } catch (RejectedExecutionException stopped) {
-                // no more placeholders to answer
-            }
+        if ((peek == null || now - peek.at() > PEEK_MILLIS) && started && !closing) {
+            toPeek.add(garden);
+            peekSoon(50);
         }
         return peek != null;
+    }
+
+    private void peekSoon(long millis) {
+        if (closing || toPeek.isEmpty() || !peeking.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            bulk.schedule(this::fetchPeeks, millis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException stopped) {
+            // no more placeholders to answer
+        }
     }
 
     private void fetchPeeks() {
@@ -911,14 +952,10 @@ public final class DatabaseRecords implements GardenRecords {
             asked.forEach(toPeek::remove);
         } catch (SQLException failed) {
             unreachable(failed);
+        } finally {
+            peeking.set(false);
         }
-        if (!toPeek.isEmpty() && !closing) {
-            try {
-                bulk.schedule(this::fetchPeeks, unreachable ? timing.retryEvery() : 50, TimeUnit.MILLISECONDS);
-            } catch (RejectedExecutionException stopped) {
-                // as in known()
-            }
-        }
+        peekSoon(unreachable ? timing.retryEvery() : 50);
     }
 
     @Override
@@ -949,18 +986,24 @@ public final class DatabaseRecords implements GardenRecords {
         if (hold == null || hold.world) {
             return;
         }
-        hold.world = true;
+        synchronized (hold) {
+            hold.world = true;
+            hold.worldUnsent = true;
+        }
         onWork(() -> recordWorld(hold));
     }
 
     private void recordWorld(Hold hold) {
         synchronized (hold) {
-            if (hold.state != State.HELD && hold.state != State.RELEASING) {
-                return;
+            if (hold.state != State.HELD || !hold.worldUnsent) {
+                return;                                // a release tells it by itself
             }
         }
         try {
             guarded(hold, c -> GardenDatabase.world(c, hold.garden, true));
+            synchronized (hold) {
+                hold.worldUnsent = false;
+            }
         } catch (SQLException failed) {
             unreachable(failed);
             later(() -> recordWorld(hold));
@@ -972,7 +1015,10 @@ public final class DatabaseRecords implements GardenRecords {
         return change(garden, c -> GardenDatabase.world(c, garden, false)).thenRun(() -> {
             Hold hold = heldNow(garden);
             if (hold != null) {
-                hold.world = false;
+                synchronized (hold) {
+                    hold.world = false;
+                    hold.worldUnsent = false;
+                }
             }
         });
     }
@@ -1201,7 +1247,13 @@ public final class DatabaseRecords implements GardenRecords {
             logger.warning("The Garden database can't be reached; what is not saved there yet is kept in unsent/ and"
                     + " sent on the next start.");
         }
+        boolean stuck = stopping();
         work.shutdownNow();
+        if (stuck) {                                   // a database that hangs would hold up the stop for longer
+            workLink.abort();
+        }
+        beatLink.abort();
+        bulkLink.abort();
         holds.values().forEach(this::keep);
         workLink.close();
         beatLink.close();

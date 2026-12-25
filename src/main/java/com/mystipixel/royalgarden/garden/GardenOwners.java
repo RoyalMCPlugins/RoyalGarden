@@ -108,17 +108,22 @@ public final class GardenOwners implements Listener {
     // player -> when they were last on the Garden in last
     private final Map<UUID, Long> lastPlayed = new java.util.HashMap<>();
     // players whose Garden is being fetched
-    private final Map<UUID, Arrival> arriving = new java.util.HashMap<>();
+    private final Map<UUID, Arrival> arriving = new ConcurrentHashMap<>();
     // changes the database has yet to be told of
-    private final List<Supplier<CompletableFuture<?>>> toTell = new ArrayList<>();
+    private final List<Untold> toTell = new ArrayList<>();
     private BiConsumer<Player, String> onElsewhere = (player, server) -> { };
+    private Consumer<Player> onKept = player -> { };
     private long nextDeletes;
+
+    private record Untold(String what, Supplier<CompletableFuture<?>> how) {
+    }
 
     /** A player on the way to their Garden. */
     private static final class Arrival {
         final UUID profile;
         boolean busy;
         boolean told;
+        boolean saidWaiting;
         int listAttempts;
         long next;
 
@@ -155,6 +160,18 @@ public final class GardenOwners implements Listener {
     /** Told when a player's Garden is still open on another server (its name). */
     public void setOnElsewhere(BiConsumer<Player, String> action) {
         this.onElsewhere = action;
+    }
+
+    /** Told when the Garden a player had on a coop stays there, because their other profile has one. */
+    public void setOnKept(Consumer<Player> action) {
+        this.onKept = action;
+    }
+
+    private void kept(UUID player) {
+        Player online = Bukkit.getPlayer(player);
+        if (online != null) {
+            onKept.accept(online);
+        }
     }
 
     /** Every row of the database, before {@link #open}. */
@@ -347,6 +364,9 @@ public final class GardenOwners implements Listener {
         if (instance == this) {
             instance = null;
         }
+        for (Untold untold : toTell) {
+            logger.warning("The database was not told that " + untold.what() + "; see /garden profiles and /garden move.");
+        }
         if (open && holds == null) {
             saveNow();                                 // before that there is nothing to record, and no file may exist
         }
@@ -453,6 +473,10 @@ public final class GardenOwners implements Listener {
         UUID now = owners.current.get(player);
         if (now != null) {
             return now;
+        }
+        Arrival arrival = owners.arriving.get(player);
+        if (arrival != null) {
+            return owners.ids.get(new Key(player, arrival.profile));    // not the one they were on before
         }
         UUID before = owners.last.get(player);
         if (before != null) {
@@ -645,9 +669,17 @@ public final class GardenOwners implements Listener {
     public void paidOut(UUID player, UUID from, UUID to) {
         if (holds != null) {
             if (!from.equals(to)) {
-                tell(() -> holds.onMain(holds.records().addTask(player, from, to)).thenAccept(read -> {
+                tell("the Garden of " + player + " goes from profile " + from + " to " + to,
+                        () -> holds.onMain(holds.records().addTask(player, from, to)).thenAccept(read -> {
                     apply(read);
-                    if (!arriving.containsKey(player)) {
+                    Arrival arrival = arriving.get(player);
+                    Player online = Bukkit.getPlayer(player);
+                    if (arrival != null && online != null) {
+                        // it may have read what the database had before this
+                        Arrival again = new Arrival(arrival.profile);
+                        arriving.put(player, again);
+                        fetch(online, again);
+                    } else {
                         read.tasks().stream().filter(task -> task.from().equals(from)).findFirst()
                                 .ifPresent(this::follow);
                     }
@@ -668,6 +700,7 @@ public final class GardenOwners implements Listener {
         if (there != null && inUse.test(there)) {
             logger.info("Garden " + garden + " of " + player + " on coop profile " + from + " is kept but not moved: "
                     + "their profile " + to + " already has a Garden.");
+            kept(player);
             return;
         }
         assign(garden, player, to);
@@ -688,7 +721,8 @@ public final class GardenOwners implements Listener {
                 depart(player, garden);
             }
             // whatever is there by now, which may not be what we know of
-            tell(() -> holds.onMain(holds.records().markDeleting(player, profile, why)).thenAccept(read -> {
+            tell("the Garden of " + player + " on profile " + profile + " is deleted (" + why + ")",
+                    () -> holds.onMain(holds.records().markDeleting(player, profile, why)).thenAccept(read -> {
                 apply(read);
                 read.rows().stream().filter(row -> row.deleting() != null && !row.gone())
                         .forEach(row -> runSharedDelete(row.garden()));
@@ -772,9 +806,9 @@ public final class GardenOwners implements Listener {
                 fetch(player, arrival);
             }
         }
-        List<Supplier<CompletableFuture<?>>> again = List.copyOf(toTell);
+        List<Untold> again = List.copyOf(toTell);
         toTell.clear();
-        again.forEach(this::tell);
+        again.forEach(untold -> tell(untold.what(), untold.how()));
         if (now >= nextDeletes) {
             nextDeletes = now + 60_000L;
             retryDeletes();
@@ -782,13 +816,13 @@ public final class GardenOwners implements Listener {
     }
 
     // Something the database must be told; again next second if it can't be reached.
-    private void tell(Supplier<CompletableFuture<?>> what) {
-        what.get().whenComplete((done, error) -> {
+    private void tell(String what, Supplier<CompletableFuture<?>> how) {
+        how.get().whenComplete((done, error) -> {
             if (error != null) {
                 if (toTell.isEmpty()) {
                     logger.warning("A change of Garden ownership could not be saved yet: " + error.getMessage());
                 }
-                toTell.add(what);
+                toTell.add(new Untold(what, how));
             }
         });
     }
@@ -920,8 +954,18 @@ public final class GardenOwners implements Listener {
                     again(arrival, 5_000L);            // no profile yet; their Garden waits for one
                     return;
                 }
-                profile = chosen;
-                garden = uuid;
+                if (ids.containsKey(new Key(uuid, chosen))) {
+                    // added by an import after they got a Garden there
+                    chosen = pickFree(uuid, list);
+                }
+                if (chosen != null) {
+                    profile = chosen;
+                    garden = uuid;
+                } else if (!arrival.saidWaiting) {
+                    arrival.saidWaiting = true;
+                    logger.info(player.getName() + " has a Garden from before Gardens belonged to profiles that waits:"
+                            + " their profiles have one already. Staff can delete a profile's Garden to make room.");
+                }
             }
             bring(player, arrival, garden != null ? garden : gardenFor(uuid, profile), profile);
         });
@@ -982,6 +1026,7 @@ public final class GardenOwners implements Listener {
             if (used && there != null && inUse.test(there)) {
                 logger.info("Garden " + garden + " of " + player + " on coop profile " + task.from()
                         + " is kept but not moved: their profile " + task.to() + " already has a Garden.");
+                kept(player);
                 return holds.records().finish(task);
             }
             if (!used) {
@@ -1027,7 +1072,15 @@ public final class GardenOwners implements Listener {
                                 if (read != null) {
                                     apply(read);
                                 }
-                                if (leave && online != null && online.isOnline()) {
+                                // they may have arrived on one of the two meanwhile
+                                UUID at = current.get(player);
+                                boolean there = at != null && (at.equals(garden) || at.equals(other));
+                                if (there) {
+                                    current.remove(player);
+                                    depart(player, at);
+                                }
+                                if ((leave || there || arriving.containsKey(player)) && online != null
+                                        && online.isOnline()) {
                                     HostProfiles profiles = host.get();
                                     UUID active = profiles == null ? null : profiles.activeProfile(player);
                                     if (active != null) {
@@ -1195,6 +1248,13 @@ public final class GardenOwners implements Listener {
         logger.info("Gave " + name + "'s Garden (made before Gardens belonged to profiles) to their profile " + profile
                 + "; their other profiles start with a new Garden.");
         saveNow();
+    }
+
+    // The oldest profile without a Garden that is not Ironman.
+    private @Nullable UUID pickFree(UUID player, List<Profile> list) {
+        List<Profile> free = list.stream().filter(p -> p.gamemode() != Gamemode.IRONMAN
+                && !ids.containsKey(new Key(player, p.id()))).toList();
+        return free.isEmpty() ? null : pickProfile(player, free);
     }
 
     /**

@@ -188,7 +188,11 @@ without its crops, so it is never a free harvest; `presets.paste-crops` in `conf
 
 Every RoyalSkyblock profile has its own Garden, Ironman ones included: its plots, level, milestones, crop
 upgrades, Composter, visitors and pests. A coop shares the island, not the Garden, so each member has their
-own Garden on the coop profile. Switching profile switches Garden.
+own Garden on the coop profile. Switching profile switches Garden. In the Garden of another of their profiles a
+player may do nothing, whatever `protection` allows visitors.
+
+Rewards belong to the Garden they were earned on: level rewards wait until the player is on its profile, and
+money still owed for a preset goes to the profile a Garden moves to, unless that one is Ironman.
 
 **Everything is keyed by a Garden id**, not by the player: the world is `garden_<id>` and every data file is
 `<id>.yml`. `profile-gardens.yml` records which player and profile each id belongs to. Do not edit it while
@@ -204,14 +208,15 @@ done in it since, and the copy is there for going back further. (With `storage.t
 database; see [Files or a database](#files-or-a-database).)
 
 **Changing which profile has it.** `/garden profiles <player>` lists a player's Gardens and
-`/garden move <player> <from> <to>` gives one to another profile (they trade places if both have one). The
-player has to be online for profile names to be known; the start of a profile id works too. Any admin command
+`/garden move <player> <from> <to>` gives one to another profile (they trade places if both have one). Giving
+one to an Ironman profile needs `confirm` at the end, and so does one whose game mode isn't known, as while the
+player is offline. The player has to be online for profile names to be known; the start of a profile id works too. Any admin command
 that takes `<player>` means the Garden of the profile they are on, or were last on; `<player>:<profile>` picks
 another.
 
 **When a profile goes.** Deleting a profile deletes its Garden. With RoyalSkyblock newer than 2026.52.0, a
 player who leaves a coop with payout rules takes their Garden to the profile that is paid out, unless that one
-already has a Garden (then it is kept, unused); with forfeit rules it is deleted once what they left is claimed
+already has a Garden (then it is kept, unused, and the player is told); with forfeit rules it is deleted once what they left is claimed
 or expires. A copy of every deleted Garden stays in `deleted/` for `profiles.keep-deleted-days` (30).
 `profiles.delete-garden-with-profile: false` never deletes one.
 

@@ -144,15 +144,35 @@ public final class MilestoneStore {
 
     /** Only if they have unsaved progress. */
     public void save(UUID player) {
-        if (!dirty.remove(player)) {
-            return;
+        if (dirty.remove(player)) {
+            String text = text(player);
+            if (text != null) {
+                records.write(Kind.MILESTONES, player, text, () -> dirty.add(player));
+            }
         }
-        if (unreadable.contains(player)) {
-            return;
+    }
+
+    /** Before something is paid. Returns false, with everything still to be saved, if it couldn't be. */
+    public boolean saveNow(UUID player) {
+        String text = text(player);
+        if (text == null) {
+            return false;
         }
+        try {
+            records.writeNow(Kind.MILESTONES, player, text);
+            dirty.remove(player);
+            return true;
+        } catch (IOException failed) {
+            logger.warning("Milestones for " + player + " could not be saved: " + failed.getMessage());
+            return false;
+        }
+    }
+
+    // null if there is nothing that may be saved
+    private String text(UUID player) {
         Map<String, Long> values = totals.get(player);
-        if (values == null) {
-            return;
+        if (values == null || unreadable.contains(player)) {
+            return null;
         }
         YamlConfiguration yaml = new YamlConfiguration();
         for (Map.Entry<String, Long> entry : values.entrySet()) {
@@ -161,7 +181,7 @@ public final class MilestoneStore {
         for (Map.Entry<String, Integer> entry : paid.getOrDefault(player, Map.of()).entrySet()) {
             yaml.set("tiers-paid." + entry.getKey(), entry.getValue());
         }
-        records.write(Kind.MILESTONES, player, yaml.saveToString(), () -> dirty.add(player));
+        return yaml.saveToString();
     }
 
     public void saveAll() {

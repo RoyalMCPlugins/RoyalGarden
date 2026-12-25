@@ -36,6 +36,9 @@ public final class GardenHolds {
         /** Whether its world is loaded, or still being saved or unloaded. */
         boolean hasWorld(UUID garden);
 
+        /** Whether its world is being opened. */
+        boolean isOpening(UUID garden);
+
         /** Sends everyone out of its world and unloads it. Does nothing while the world is busy. */
         void closeWorld(UUID garden, boolean save);
 
@@ -200,7 +203,7 @@ public final class GardenHolds {
         for (UUID garden : records.lost()) {
             if (here.hasWorld(garden)) {
                 here.closeWorld(garden, false);
-            } else {
+            } else if (!here.isOpening(garden)) {      // open() closes it again by itself
                 here.drop(garden);
                 records.forget(garden);
             }

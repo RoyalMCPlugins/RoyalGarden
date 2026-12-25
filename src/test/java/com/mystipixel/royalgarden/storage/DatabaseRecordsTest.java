@@ -391,4 +391,73 @@ class DatabaseRecordsTest extends DatabaseTest {
         assertFalse(b.exists(Kind.PESTS, GARDEN));
         assertFalse(b.ready(GARDEN));
     }
+
+    @Test
+    void aClaimWhoseAnswerGotLostIsNotHeldForever() throws Exception {
+        Wire wire = closing(new Wire(port()));
+        DatabaseRecords a = server("a", wire.port());
+        DatabaseRecords b = server("b");
+        wire.loseAnswerTo("SET server_id = 'a'");
+        assertThrows(java.util.concurrent.ExecutionException.class, () -> get(a.claim(GARDEN, PLAYER, FIRST)));
+        assertEquals("a", sql(c -> GardenDatabase.lockOrAdd(c, GARDEN)).server(), "it has it without knowing");
+        assertEquals(Set.of(), a.held());
+        await("free", () -> {
+            try {
+                return get(b.claim(GARDEN, null, null)) instanceof Claim.Ours;
+            } catch (Exception failed) {
+                throw new AssertionError(failed);
+            }
+        });
+    }
+
+    @Test
+    void aWorldRecordedLateNeverCostsTheGarden() throws Exception {
+        Wire wire = closing(new Wire(port()));
+        DatabaseRecords a = server("a", wire.port());
+        Heard heard = listen(a);
+        for (int i = 0; i < 10; i++) {
+            UUID garden = new UUID(5, i);
+            UUID profile = new UUID(6, i);
+            get(a.claim(garden, PLAYER, profile));
+            wire.cut();
+            a.worldSaved(garden);
+            Thread.sleep(3 + i * 8);
+            a.release(garden);
+            var again = a.claim(garden, PLAYER, profile);
+            Thread.sleep(150 + i * 5);
+            wire.mend();
+            assertInstanceOf(Claim.Ours.class, get(again));
+            await("told", () -> {
+                try {
+                    return sql(c -> GardenDatabase.row(c, garden)).world();
+                } catch (Exception failed) {
+                    throw new AssertionError(failed);
+                }
+            });
+            assertFalse(heard.lost.contains(garden));
+            assertTrue(a.ready(garden));
+        }
+    }
+
+    @Test
+    void placeholdersAskedFromSeveralThreadsAreAllAnswered() throws Exception {
+        DatabaseRecords a = server("a");
+        for (int i = 0; i < 100; i++) {
+            UUID one = UUID.randomUUID();
+            UUID two = UUID.randomUUID();
+            var together = new java.util.concurrent.CyclicBarrier(2);
+            Thread other = Thread.ofVirtual().start(() -> {
+                try {
+                    together.await();
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                a.known(one);
+            });
+            together.await();
+            a.known(two);
+            other.join();
+            await("answered, round " + i, () -> a.known(one) & a.known(two));
+        }
+    }
 }

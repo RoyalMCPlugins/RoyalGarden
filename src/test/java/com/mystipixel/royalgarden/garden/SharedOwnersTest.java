@@ -49,11 +49,17 @@ class SharedOwnersTest extends DatabaseTest {
     private static final UUID PLAYER = UUID.fromString("11111111-1111-4111-8111-111111111111");
     private static final UUID FIRST = UUID.fromString("aaaaaaaa-0000-4000-8000-000000000001");
     private static final UUID SECOND = UUID.fromString("bbbbbbbb-0000-4000-8000-000000000002");
+    private static final UUID THIRD = UUID.fromString("cccccccc-0000-4000-8000-000000000003");
     private static final UUID GARDEN = GardenOwners.derive(PLAYER, FIRST);
 
     private final Map<UUID, Player> online = new HashMap<>();
     private final Map<UUID, UUID> active = new HashMap<>();
+    private final List<Profile> profiles = new ArrayList<>(List.of(
+            new Profile(FIRST, PLAYER, "Apple", Gamemode.IRONMAN, 100),
+            new Profile(SECOND, PLAYER, "Banana", Gamemode.SOLO, 200)));
     private final Set<UUID> worlds = new HashSet<>();
+    private final Set<UUID> opening = new HashSet<>();
+    private final List<Player> kept = new ArrayList<>();
     private final List<UUID> arrivals = new ArrayList<>();
     private final List<UUID> departures = new ArrayList<>();
     private final List<String> elsewhere = new ArrayList<>();
@@ -89,7 +95,7 @@ class SharedOwnersTest extends DatabaseTest {
                 : null), here, new GardenHolds.Here() {
                     @Override
                     public boolean needs(UUID garden) {
-                        return hasOwner(garden) || hasWorld(garden);
+                        return hasOwner(garden) || hasWorld(garden) || isOpening(garden);
                     }
 
                     @Override
@@ -100,6 +106,11 @@ class SharedOwnersTest extends DatabaseTest {
                     @Override
                     public boolean hasWorld(UUID garden) {
                         return worlds.contains(garden);
+                    }
+
+                    @Override
+                    public boolean isOpening(UUID garden) {
+                        return opening.contains(garden);
                     }
 
                     @Override
@@ -125,8 +136,7 @@ class SharedOwnersTest extends DatabaseTest {
         owners.setHost(() -> new GardenOwners.HostProfiles() {
             @Override
             public List<Profile> peekProfiles(UUID player) {
-                return List.of(new Profile(FIRST, player, "Apple", Gamemode.IRONMAN, 100),
-                        new Profile(SECOND, player, "Banana", Gamemode.SOLO, 200));
+                return List.copyOf(profiles);
             }
 
             @Override
@@ -136,6 +146,7 @@ class SharedOwnersTest extends DatabaseTest {
         });
         owners.setInUse(garden -> here.exists(Kind.GARDEN, garden));
         owners.setOnElsewhere((player, server) -> elsewhere.add(server));
+        owners.setOnKept(kept::add);
         owners.onArrive((player, garden) -> {
             assertTrue(here.ready(garden), "arrived on a Garden that is not here");
             arrivals.add(garden);
@@ -216,6 +227,16 @@ class SharedOwnersTest extends DatabaseTest {
         }
     }
 
+    // one from before Gardens belonged to profiles
+    private void addOldGarden() throws Exception {
+        try (var c = java.sql.DriverManager.getConnection("jdbc:mysql://127.0.0.1:" + port() + "/" + database
+                + "?useSSL=false&allowPublicKeyRetrieval=true", System.getenv("RSB_TEST_MYSQL_USER"),
+                System.getenv("RSB_TEST_MYSQL_PASSWORD")); var s = c.createStatement()) {
+            s.executeUpdate("INSERT INTO royalgarden_gardens (garden, player, updated_at) VALUES ('" + PLAYER + "', '"
+                    + PLAYER + "', 1)");
+        }
+    }
+
     @Test
     void aPlayerArrivesAndTheirGardenIsFreeAfterTheyLeave() throws Exception {
         join(FIRST);
@@ -265,12 +286,7 @@ class SharedOwnersTest extends DatabaseTest {
     @Test
     void theOldGardenGoesToTheOldestProfileThatIsNotIronman() throws Exception {
         there.close();
-        try (var c = java.sql.DriverManager.getConnection("jdbc:mysql://127.0.0.1:" + port() + "/" + database
-                + "?useSSL=false&allowPublicKeyRetrieval=true", System.getenv("RSB_TEST_MYSQL_USER"),
-                System.getenv("RSB_TEST_MYSQL_PASSWORD")); var s = c.createStatement()) {
-            s.executeUpdate("INSERT INTO royalgarden_gardens (garden, player, updated_at) VALUES ('" + PLAYER + "', '"
-                    + PLAYER + "', 1)");
-        }
+        addOldGarden();
         join(FIRST);
         until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
         assertEquals(PLAYER, owners.gardenFor(PLAYER, SECOND));
@@ -391,5 +407,86 @@ class SharedOwnersTest extends DatabaseTest {
         assertEquals(FIRST, row(second).profile());
         until("on the other one now", () -> second.equals(GardenOwners.of(PLAYER)));
         assertNotEquals(GARDEN, GardenOwners.of(PLAYER));
+    }
+
+    @Test
+    void aPayoutRightAfterTheSwitchStillMovesTheGarden() throws Exception {
+        join(FIRST);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        here.writeNow(Kind.GARDEN, GARDEN, "xp: 1");
+        switchTo(SECOND);
+        owners.paidOut(PLAYER, FIRST, SECOND);
+        until("on the same Garden", () -> GARDEN.equals(GardenOwners.of(PLAYER))
+                && SECOND.equals(row(GARDEN).profile()));
+        assertTrue(get(there.player(PLAYER)).tasks().isEmpty());
+        assertEquals(List.of(), kept);
+    }
+
+    @Test
+    void aPlayerIsToldWhenTheirCoopGardenIsKept() throws Exception {
+        join(SECOND);
+        UUID second = GardenOwners.derive(PLAYER, SECOND);
+        until("arrived", () -> second.equals(GardenOwners.of(PLAYER)));
+        here.writeNow(Kind.GARDEN, second, "xp: 2");
+        switchTo(FIRST);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        here.writeNow(Kind.GARDEN, GARDEN, "xp: 1");
+        owners.paidOut(PLAYER, FIRST, SECOND);
+        switchTo(SECOND);
+        until("told", () -> !kept.isEmpty() && second.equals(GardenOwners.of(PLAYER)));
+        assertEquals(1, kept.size());
+        assertEquals(FIRST, row(GARDEN).profile());
+        assertTrue(get(there.player(PLAYER)).tasks().isEmpty());
+    }
+
+    @Test
+    void anOldGardenGoesToAnotherProfileIfItsOwnHasOne() throws Exception {
+        UUID second = GardenOwners.derive(PLAYER, SECOND);
+        assertInstanceOf(Claim.Ours.class, get(there.claim(second, PLAYER, SECOND)));
+        there.release(second);
+        addOldGarden();
+        // the only other profile is Ironman, so the old one waits, and everything else goes on
+        join(SECOND);
+        until("arrived", () -> second.equals(GardenOwners.of(PLAYER)));
+        switchTo(FIRST);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        assertNull(row(PLAYER).profile());
+        profiles.add(new Profile(THIRD, PLAYER, "Cherry", Gamemode.SOLO, 300));
+        switchTo(THIRD);
+        until("on the old one", () -> PLAYER.equals(GardenOwners.of(PLAYER)));
+        assertEquals(THIRD, row(PLAYER).profile());
+    }
+
+    @Test
+    void whileArrivingTheGardenBeforeIsNotTheirs() throws Exception {
+        join(FIRST);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        UUID second = GardenOwners.derive(PLAYER, SECOND);
+        assertInstanceOf(Claim.Ours.class, get(there.claim(second, PLAYER, SECOND)));
+        switchTo(SECOND);
+        until("waiting", () -> !elsewhere.isEmpty());
+        assertNull(GardenOwners.of(PLAYER));
+        assertEquals(second, GardenOwners.forAdmin(PLAYER));
+        assertFalse(GardenOwners.isInUse(GARDEN));
+    }
+
+    @Test
+    void aGardenLostWhileItsWorldOpensIsNotForgottenEarly() throws Exception {
+        join(FIRST);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        opening.add(GARDEN);
+        wire.cut();
+        await("taken over", () -> thereGets(GARDEN));
+        wire.mend();
+        until("noticed", () -> departures.contains(GARDEN));
+        for (int i = 0; i < 20; i++) {
+            holds.tick();
+            Thread.sleep(5);
+        }
+        assertTrue(here.lost().contains(GARDEN), "it can't be claimed again under a world that is still opening");
+        there.release(GARDEN);
+        opening.remove(GARDEN);
+        until("back", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        assertTrue(here.ready(GARDEN));
     }
 }

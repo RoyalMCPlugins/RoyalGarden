@@ -153,6 +153,8 @@ public final class RoyalGardenExtension extends Extension {
     private SharedGardens shared;
     private BukkitTask sharedTicker;
     private org.bukkit.event.Listener serverSwitches;
+    // storage.type is mysql, as this server started with it: the file may have been edited since for the next start
+    private volatile boolean sharedType;
     private GardenOwners owners;
     private org.bukkit.event.Listener coopGardens;
     private org.bukkit.event.Listener purchaseGuard;
@@ -171,6 +173,11 @@ public final class RoyalGardenExtension extends Extension {
      */
     @Override
     protected void onEnable() {
+        try {
+            sharedType = StorageSettings.isMysql(dataDir());
+        } catch (RuntimeException unknown) {
+            getLogger().warning("Could not read storage.type yet: " + unknown);
+        }
         getLogger().info("RoyalGarden " + getVersion() + " loaded.");
     }
 
@@ -457,6 +464,7 @@ public final class RoyalGardenExtension extends Extension {
         owners.setHost(() -> hostProfiles(host));
         owners.setOnLoading(player -> messages.send(player, "garden-loading"));
         owners.setDeleteWithProfile(config.deleteGardenWithProfile());
+        owners.setOnKept(player -> messages.send(player, "garden-kept-from-coop"));
         owners.activate();
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
@@ -668,11 +676,14 @@ public final class RoyalGardenExtension extends Extension {
             this.idleReason = "the storage settings in config.yml can't be used, see console";
             return false;
         }
+        sharedType = settings.database() != null;
         if (settings.database() == null) {
             if (StorageMove.isUnfinished(data)) {
                 getLogger().severe("RoyalGarden is idle: the server stopped in the middle of moving Gardens into or out"
                         + " of a database. Set storage.type back to mysql and start once, so the move is finished; then"
-                        + " change it to local again if that is what you want.");
+                        + " change it to local again if that is what you want. (If that database is gone for good, delete "
+                        + "storage-moving.txt in " + data + ": files without .migrated behind their name are the right"
+                        + " ones.)");
                 this.idleReason = "its Gardens were being moved when the server stopped, see console";
                 return false;
             }
@@ -714,7 +725,7 @@ public final class RoyalGardenExtension extends Extension {
      * server, possibly before this has started.
      */
     public boolean sharedBetweenServers() {
-        return StorageSettings.isMysql(dataDir());
+        return sharedType;
     }
 
     private void tickShared() {
@@ -739,6 +750,11 @@ public final class RoyalGardenExtension extends Extension {
             @Override
             public boolean hasWorld(java.util.UUID garden) {
                 return gardens.hasWorld(garden);
+            }
+
+            @Override
+            public boolean isOpening(java.util.UUID garden) {
+                return gardens.isOpening(garden);
             }
 
             @Override

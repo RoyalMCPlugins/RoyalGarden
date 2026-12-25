@@ -9,6 +9,8 @@ garden-welcome: "&aWelcome to your Garden. &7Talk to Sam, or use /desk."
 garden-open-failed: "&cYour Garden could not be opened. The error is in the server log."
 # While it is not known yet which of their profiles' Gardens to open (moments after joining).
 garden-loading: "&7Your Garden is still loading, try again in a moment."
+# When a player leaves a coop and the profile they go to has a Garden already.
+garden-kept-from-coop: "&eYour Garden from the coop is kept, but it isn't on this profile, which has its own already. &7Ask staff if you want it here instead."
 garden-unreadable: "&cYour Garden's data could not be read. Please contact staff; nothing has been lost."
 # With storage.type: mysql in config.yml. %server%
 garden-elsewhere: "&7Your Garden is still being closed on &f%server%&7. It opens here as soon as that is done."
@@ -244,6 +246,9 @@ admin-profiles-current: " &e(playing)"
 admin-move-usage: "&c/garden move <player> <from profile> <to profile>  &7(they trade places if both have one)"
 # %player% %from% %to%
 admin-moved: "&a%player%'s Garden on '%from%' is now on '%to%'."
+# %player% %profile%
+admin-move-ironman: "&e%profile% is an Ironman profile, which takes nothing from other profiles. &7To give it this Garden anyway, run the command again with &fconfirm&7 at the end."
+admin-move-unknown: "&eThe game mode of %player%'s profile %profile% isn't known right now, so it may be Ironman. &7Try again while they are online, or run the command with &fconfirm&7 at the end."
 admin-move-failed: "&cThere is no Garden on that profile of %player%'s to move."
 admin-stand-in-garden: "&cStand in a Garden first."
 admin-stand-on-plot: "&cStand on the plot you want to use."

@@ -309,6 +309,8 @@ public final class CommandGarden extends PluginCommand {
                         options.add(held.name() != null ? held.name().replace(' ', '_') : held.shortId());
                     }
                 }
+            } else if (verb.equals("move") && args.size() == 5) {
+                options.add("confirm");
             } else if (args.size() == 4 && verb.equals("visitor") && args.get(2).equalsIgnoreCase("add")
                     && visitors != null) {
                 for (VisitorType type : visitors.config().visitors()) {
@@ -747,6 +749,15 @@ public final class CommandGarden extends PluginCommand {
         if (from.garden() == null) {
             messages.send(sender, "admin-move-failed", "%player%", who);
             return;
+        }
+        // Ironman takes nothing from other profiles; when they trade places the other one gets a Garden too
+        for (GardenOwners.Held into : to.garden() == null ? List.of(to) : List.of(to, from)) {
+            boolean ironman = "ironman".equalsIgnoreCase(into.gamemode());
+            if ((ironman || into.gamemode() == null) && (args.size() < 5 || !args.get(4).equalsIgnoreCase("confirm"))) {
+                messages.send(sender, ironman ? "admin-move-ironman" : "admin-move-unknown", "%player%", who,
+                        "%profile%", into.name() != null ? into.name() : into.shortId());
+                return;
+            }
         }
         owners.move(from.garden(), found.getUniqueId(), to.profile()).whenComplete((moved, error) -> {
             String server = GardenHolds.ElsewhereException.in(error);

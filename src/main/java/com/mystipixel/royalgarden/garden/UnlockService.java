@@ -261,6 +261,10 @@ public final class UnlockService {
             messages.send(player, "not-for-sale");
             return false;
         }
+        if (!worlds.mayPay(garden)) {
+            messages.send(player, "storage-busy");
+            return false;
+        }
         if (!currency.canAfford(player, cost)) {
             messages.send(player, "unlock-cannot-afford", "%plot%", plot, "%cost%", display(cost));
             return false;

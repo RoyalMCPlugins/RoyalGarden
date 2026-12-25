@@ -1,11 +1,12 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.storage.GardenRecords;
+import com.mystipixel.royalgarden.storage.GardenRecords.Kind;
 import com.mystipixel.royalskyblock.currency.Cost;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -29,24 +31,62 @@ import java.util.logging.Logger;
  */
 public final class GardenStore {
 
-    private final File dir;
+    private final GardenRecords records;
     private final Logger logger;
-    private final YamlWriter writer;
     // concurrent: placeholders peek at it from scoreboard threads
     private final Map<UUID, GardenState> cache = new ConcurrentHashMap<>();
+    private final Set<UUID> unsaved = ConcurrentHashMap.newKeySet();
 
-    public GardenStore(File dataFolder, Logger logger, YamlWriter writer) {
-        this.dir = new File(dataFolder, "gardens");
+    public GardenStore(GardenRecords records, Logger logger) {
+        this.records = records;
         this.logger = logger;
-        this.writer = writer;
-        if (!dir.exists() && !dir.mkdirs()) {
-            logger.warning("Could not create " + dir + "; Garden unlocks will not persist.");
-        }
     }
 
     /** Read from disk the first time and cached after. */
     public GardenState get(UUID owner) {
-        return cache.computeIfAbsent(owner, this::read);
+        GardenState cached = owner == null ? null : cache.get(owner);
+        if (cached != null) {
+            return cached;
+        }
+        if (records.ready(owner)) {
+            return cache.computeIfAbsent(owner, id -> read(id, true));
+        }
+        // not kept: another server may have it, so what is read later must be fresh
+        GardenState view = owner == null ? null : view(owner);
+        return view != null ? view : closed(owner);
+    }
+
+    // stands in for a Garden this server doesn't have: nothing can change in it
+    private static GardenState closed(UUID owner) {
+        GardenState state = new GardenState(owner);
+        state.markReadOnly();
+        return state;
+    }
+
+    /**
+     * To look at only: the cached state, or for a Garden this server doesn't have a copy up to a minute old.
+     * Null while neither is at hand. Safe from any thread.
+     */
+    public GardenState view(UUID owner) {
+        GardenState cached = cache.get(owner);
+        if (cached != null || records.ready(owner) || !records.known(owner)) {
+            return cached;
+        }
+        return views.get(owner, id -> {
+            GardenState copy = read(id, false);
+            copy.markReadOnly();
+            return copy;
+        });
+    }
+
+    /** Whether this server may change it; see {@link GardenRecords#ready}. */
+    public boolean ready(UUID owner) {
+        return records.ready(owner);
+    }
+
+    /** See {@link GardenRecords#mayPay}. */
+    public boolean mayPay(UUID owner) {
+        return records.mayPay(owner);
     }
 
     /** The cached state, or null; never reads the file. Safe from any thread. */
@@ -59,6 +99,7 @@ public final class GardenStore {
     }
 
     private final PeekCache<Optional<Summary>> peeked = new PeekCache<>();
+    private final PeekCache<GardenState> views = new PeekCache<>();
 
     /**
      * For placeholders: from the file if this Garden is not loaded, without loading it. Null when nothing
@@ -66,19 +107,20 @@ public final class GardenStore {
      */
     public Summary summary(UUID owner) {
         GardenState cached = cache.get(owner);
-        return cached != null ? new Summary(cached.purchasedCount(), cached.xp(), cached.levelPaid())
-                : peeked.get(owner, this::readSummary).orElse(null);
+        if (cached != null) {
+            return new Summary(cached.purchasedCount(), cached.xp(), cached.levelPaid());
+        }
+        return records.known(owner) ? peeked.get(owner, this::readSummary).orElse(null) : null;
     }
 
     private Optional<Summary> readSummary(UUID owner) {
         GardenState counted = new GardenState(owner);
-        File file = fileFor(owner);
-        if (!writer.exists(file)) {
-            return Optional.empty();
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
+        YamlConfiguration yaml;
         try {
-            writer.load(yaml, file);
+            yaml = GardenRecords.parse(records.peek(Kind.GARDEN, owner));
+            if (yaml == null) {
+                return Optional.empty();
+            }
         } catch (IOException | InvalidConfigurationException unreadable) {
             return Optional.empty();                            // reported when the Garden itself is loaded
         }
@@ -95,7 +137,26 @@ public final class GardenStore {
     /** Forget the cached copy; every change is already saved or queued, so the next {@link #get} reads it back. */
     public void unload(UUID owner) {
         peeked.forget(owner);
-        cache.remove(owner);
+        views.forget(owner);
+        GardenState last = cache.remove(owner);
+        if (last != null && unsaved.contains(owner)) {
+            saveLater(last);
+        }
+        unsaved.remove(owner);
+    }
+
+    /**
+     * Queues again what {@link #save} could not write. Most of its callers take back what they did then; the others
+     * leave a change that would otherwise only be saved along with the next one.
+     */
+    public void saveAgain() {
+        for (UUID owner : Set.copyOf(unsaved)) {
+            GardenState state = cache.get(owner);
+            unsaved.remove(owner);
+            if (state != null) {
+                saveLater(state);
+            }
+        }
     }
 
     public boolean exists(UUID owner) {
@@ -104,31 +165,25 @@ public final class GardenStore {
 
     /** Whether anything was saved for it, not only looked at. */
     public boolean isSaved(UUID owner) {
-        return writer.exists(fileFor(owner));
+        return records.exists(Kind.GARDEN, owner);
     }
 
-    private File fileFor(UUID owner) {
-        return new File(dir, owner + ".yml");
-    }
-
-    private GardenState read(UUID owner) {
+    // keep: for good, rather than for a look at it
+    private GardenState read(UUID owner, boolean keep) {
         GardenState state = new GardenState(owner);
-        File file = fileFor(owner);
-        if (!writer.exists(file)) {
-            return state;                       // brand-new Garden: centre plot only
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
+        YamlConfiguration yaml;
         try {
-            writer.load(yaml, file);
-        } catch (IOException | InvalidConfigurationException unreadable) {
-            File aside = new File(dir, owner + ".yml.broken-" + System.currentTimeMillis());
-            try {
-                Files.copy(file.toPath(), aside.toPath());
-            } catch (IOException copyFailed) {
-                logger.log(Level.WARNING, "Could not copy " + file + " aside", copyFailed);
+            yaml = GardenRecords.parse(keep ? records.load(Kind.GARDEN, owner) : records.peek(Kind.GARDEN, owner));
+            if (yaml == null) {
+                return state;                       // brand-new Garden: centre plot only
             }
+        } catch (IOException | InvalidConfigurationException unreadable) {
+            if (!keep) {
+                return state;
+            }
+            String aside = records.keepBroken(Kind.GARDEN, owner);
             logger.severe("Garden " + owner + " could not be read (" + unreadable.getMessage() + "). A copy "
-                    + "is at " + aside.getName() + ". The Garden is read-only until it is fixed or reset "
+                    + "is at " + aside + ". The Garden is read-only until it is fixed or reset "
                     + "with /garden reset.");
             state.markReadOnly();
             return state;
@@ -235,24 +290,30 @@ public final class GardenStore {
             return false;
         }
         try {
-            writer.writeNow(fileFor(state.owner()).toPath(), contents);
+            records.writeNow(Kind.GARDEN, state.owner(), contents);
+            unsaved.remove(state.owner());
             return true;
         } catch (IOException e) {
             logger.log(Level.SEVERE, "Could not save Garden state for " + state.owner(), e);
+            unsaved.add(state.owner());
             return false;
         }
     }
 
     /** As {@link #save}, but written on the writer thread: for changes nothing was paid for, such as XP. */
     public void saveLater(GardenState state) {
+        unsaved.remove(state.owner());
         String contents = snapshot(state);
         if (contents != null) {
-            writer.write(fileFor(state.owner()).toPath(), contents);
+            records.write(Kind.GARDEN, state.owner(), contents, null);
         }
     }
 
     // the file's new text, or null when the Garden must not be saved
     private String snapshot(GardenState state) {
+        if (!records.ready(state.owner())) {
+            return null;                                // another server has it
+        }
         if (state.readOnly()) {
             logger.warning("Not saving Garden " + state.owner() + ": it could not be read, so saving would "
                     + "overwrite it. Fix or reset it first.");
@@ -262,6 +323,11 @@ public final class GardenStore {
         List<String> plots = new ArrayList<>();
         for (int[] plot : state.plots()) {
             plots.add(plot[0] + "," + plot[1]);
+        }
+        UUID profile = GardenOwners.profileOf(state.owner());
+        if (profile != null) {                         // never read: to match it by hand if the index is lost
+            yaml.set("player", GardenOwners.playerOf(state.owner()).toString());
+            yaml.set("profile", profile.toString());
         }
         yaml.set("unlocked", plots);
         writeMap(yaml, "presets", state.presetsByKey());
@@ -313,17 +379,8 @@ public final class GardenStore {
     public void reset(UUID owner) {
         peeked.forget(owner);
         cache.remove(owner);
-        File file = fileFor(owner);
-        writer.flush(file.toPath());
-        if (file.exists()) {
-            File aside = new File(dir, owner + ".yml.reset-" + System.currentTimeMillis());
-            if (!file.renameTo(aside)) {
-                logger.warning("Could not move " + file + " aside; deleting it instead.");
-                if (!file.delete()) {
-                    logger.severe("Could not delete " + file + " either; the reset will not stick.");
-                }
-            }
-        }
+        views.forget(owner);
+        records.reset(Kind.GARDEN, owner);
     }
 
     /** The next read of each Garden comes from disk. */

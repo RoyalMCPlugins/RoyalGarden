@@ -160,6 +160,10 @@ public final class ComposterService {
         if (!usable(player)) {
             return false;
         }
+        if (!store.mayPay(owner)) {
+            messages.send(player, "storage-busy");
+            return false;
+        }
         update(owner);
         ComposterStore.Data data = store.get(owner);
         List<Source> sources = kind == Kind.MATTER ? config.matterSources() : config.fuelSources();
@@ -246,6 +250,10 @@ public final class ComposterService {
             return false;
         }
         if (!usable(player)) {
+            return false;
+        }
+        if (!store.mayPay(owner)) {
+            messages.send(player, "storage-busy");
             return false;
         }
         update(owner);
@@ -352,6 +360,10 @@ public final class ComposterService {
         }
         if (!currency.isForSale(cost)) {
             currency.refuse(player, cost);
+            return;
+        }
+        if (!store.mayPay(owner)) {
+            messages.send(player, "storage-busy");
             return;
         }
         currency.pay(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(), payment -> {

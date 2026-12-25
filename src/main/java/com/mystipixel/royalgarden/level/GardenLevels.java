@@ -99,13 +99,7 @@ public final class GardenLevels {
         }
         int paid = state.levelPaid() > 0 ? state.levelPaid() : config.levelOf(state.xp());
         state.setXp(state.xp() + amount);
-        int after = config.levelOf(state.xp());
-        state.setLevelPaid(Math.max(paid, after));
-        if (after > paid) {
-            gardens.save(state);                       // on disk before it is paid, so a crash cannot pay it twice
-        } else {
-            gardens.saveLater(state);
-        }
+        int after = record(owner, state, paid);
 
         Player online = GardenOwners.onlineOwner(owner);
         if (online != null && reason != null && config.announceXpGains()) {
@@ -115,6 +109,22 @@ public final class GardenLevels {
         for (int level = paid + 1; level <= after; level++) {
             reach(owner, level);
         }
+    }
+
+    // Saves the XP with the levels to be paid now; returns the highest of them. The rewards go to the profile the player
+    // is on, so those of another one wait until they are there, and so do all while the Garden can't be saved.
+    private int record(UUID owner, GardenState state, int paid) {
+        int after = config.levelOf(state.xp());
+        if (after > paid && (!gardens.mayPay(owner) || !GardenOwners.isInUse(owner))) {
+            after = paid;
+        }
+        state.setLevelPaid(Math.max(paid, after));
+        if (after > paid) {
+            gardens.save(state);                       // on disk before it is paid, so a crash cannot pay it twice
+        } else {
+            gardens.saveLater(state);
+        }
+        return after;
     }
 
     /** Admin correction: pays nothing. */
@@ -135,7 +145,7 @@ public final class GardenLevels {
 
     /**
      * Notes what a Garden from before levels were recorded has been paid, as its player arrives, so a curve
-     * changed later is measured against it.
+     * changed later is measured against it. Pays the levels that had to wait for them.
      */
     public void arrived(UUID owner) {
         if (!config.isUsable() || !config.enabled()) {
@@ -145,6 +155,13 @@ public final class GardenLevels {
         if (state.levelPaid() == 0 && state.xp() > 0 && !state.readOnly()) {
             state.setLevelPaid(config.levelOf(state.xp()));
             gardens.saveLater(state);
+        }
+        int paid = state.levelPaid();
+        if (paid > 0 && config.levelOf(state.xp()) > paid && !state.readOnly()) {
+            int after = record(owner, state, paid);
+            for (int level = paid + 1; level <= after; level++) {
+                reach(owner, level);
+            }
         }
     }
 

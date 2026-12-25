@@ -60,6 +60,8 @@ public final class GardenWorlds {
     private final java.util.Set<UUID> loadingForPeek = ConcurrentHashMap.newKeySet();
 
     private Consumer<UUID> onForget = owner -> { };
+    // when Gardens are in a database other servers may share; null for files
+    private GardenHolds holds;
     private Consumer<UUID> onOwed = owner -> { };
 
     // work waiting for the main thread; a host reload cancels tasks, and one lost here would hang its future
@@ -84,6 +86,56 @@ public final class GardenWorlds {
         this.queue = queue;
         this.logger = logger;
         queue.setSaver(this::saveWorld);
+    }
+
+    /** Gardens are in a database: one must be this server's before it is opened. */
+    public void setHolds(GardenHolds holds) {
+        this.holds = holds;
+    }
+
+    /** See {@link GardenStore#mayPay}: ask before taking or giving anything for a Garden. */
+    public boolean mayPay(UUID owner) {
+        return store.mayPay(owner);
+    }
+
+    /** See {@link GardenStore#saveAgain}. */
+    public void saveAgain() {
+        store.saveAgain();
+    }
+
+    /** Drops a Garden's cached state, whoever is on it. */
+    public void drop(UUID owner) {
+        store.unload(owner);
+    }
+
+    /** Whether its world is loaded, or a save or unload of it still running. */
+    public boolean hasWorld(UUID owner) {
+        return isLoaded(owner) || isBusy(worldName(owner));
+    }
+
+    /**
+     * Sends everyone out of a Garden and unloads it now. Does nothing while it is being opened, saved or unloaded;
+     * ask again then.
+     */
+    public void close(UUID owner, boolean save, Location evacuateTo) {
+        String name = worldName(owner);
+        World world = Bukkit.getWorld(name);
+        if (world == null || opening.containsKey(owner) || isBusy(name)) {
+            return;
+        }
+        queue.cancel(name);                            // rebuilds stay pending and go on after the next load
+        for (Player player : world.getPlayers()) {
+            if (player.isDead()) {
+                player.spigot().respawn();             // can't be moved from the death screen
+            }
+            player.leaveVehicle();
+            player.teleport(evacuateTo);
+        }
+        track(name, worlds.unloadIsland(name, save).whenComplete((ignored, error) -> {
+            if (error != null) {
+                logger.warning("Could not close Garden '" + name + "': " + error.getMessage() + "; trying again.");
+            }
+        }));
     }
 
     /** Saves a loaded Garden's world, after any save still running, where opens and resets can wait for it. */
@@ -211,6 +263,9 @@ public final class GardenWorlds {
         if (cached != null) {
             return cached;
         }
+        if (!store.ready(owner)) {
+            return store.view(owner);
+        }
         if (Bukkit.isPrimaryThread()) {
             return store.get(owner);
         }
@@ -322,7 +377,11 @@ public final class GardenWorlds {
             if (paid != null) {
                 state.setPaid(px, pz, new GardenState.Owed(GardenOwners.profileOf(owner), paid));
             }
-            store.save(state);
+            if (!store.save(state) && paid != null) {
+                state.setPending(px, pz, null);
+                state.setPaid(px, pz, null);
+                return false;                          // what was paid for must outlive a crash
+            }
         }
         logger.info("Garden '" + world.getName() + "': applying '" + label + "' to plot "
                 + GardenLayout.plotName(px, pz) + ".");
@@ -375,12 +434,28 @@ public final class GardenWorlds {
                 throw new IllegalStateException("the host's world backend is not ready");
             }
             // an unload in flight would pull the world out from under us; once it is done, load reads its save
-            idle(name)
+            (holds == null ? idle(name) : holds.require(owner).thenCompose(ignored -> idle(name)))
                     .thenCompose(ignored -> load(name))
-                    .thenCompose(world -> world != null
-                            ? CompletableFuture.completedFuture(world)
-                            : create(name))
+                    .thenCompose(world -> {
+                        if (world != null) {
+                            return CompletableFuture.completedFuture(world);
+                        }
+                        if (holds != null && holds.records().hadWorld(owner)) {
+                            // an empty Garden in its place would soon be saved over whatever went wrong
+                            throw new IllegalStateException("its world '" + name + "' is not in the world storage."
+                                    + " If world.slime-data-source was changed, copy the worlds with /is admin worlds"
+                                    + " copy; to give the player a new Garden, use /garden reset <player> world");
+                        }
+                        return create(name);
+                    })
                     .thenCompose(world -> onMain(() -> {
+                        if (holds != null) {
+                            if (!holds.records().ready(owner)) {
+                                track(name, worlds.unloadIsland(name, false));
+                                throw new IllegalStateException("another server took the Garden while it was opened");
+                            }
+                            holds.records().worldSaved(owner);
+                        }
                         prepare(world);
                         return world;
                     }))
@@ -771,7 +846,9 @@ public final class GardenWorlds {
                 .thenCompose(ignored -> worlds.isLoaded(name)
                         ? worlds.unloadIsland(name, false)
                         : CompletableFuture.completedFuture(null))
-                .thenCompose(ignored -> worlds.deleteIsland(name));
+                .thenCompose(ignored -> holds == null ? CompletableFuture.completedFuture(null)
+                        : holds.records().worldGoing(owner))
+                .thenCompose(ignored -> deleteStored(name));
         track(name, work);
         return work;
     }
@@ -811,13 +888,18 @@ public final class GardenWorlds {
                     return null;
                 }))
                 .thenCompose(ignored -> async(archive))
-                .thenCompose(ignored -> worlds.deleteIsland(name)
-                        .handle((done, error) -> error == null || isUnknownWorld(error)
-                                ? CompletableFuture.<Void>completedFuture(null)
-                                : CompletableFuture.<Void>failedFuture(error))
-                        .thenCompose(future -> future));
+                .thenCompose(ignored -> deleteStored(name));
         track(name, work);
         return work;
+    }
+
+    // Not having it is as good as deleted.
+    private CompletableFuture<Void> deleteStored(String name) {
+        return worlds.deleteIsland(name)
+                .handle((done, error) -> error == null || isUnknownWorld(error)
+                        ? CompletableFuture.<Void>completedFuture(null)
+                        : CompletableFuture.<Void>failedFuture(error))
+                .thenCompose(future -> future);
     }
 
     /** Something that blocks on files or the world store. */

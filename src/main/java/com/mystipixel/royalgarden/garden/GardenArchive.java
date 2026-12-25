@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.storage.GardenRecords;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
 
 import java.io.File;
@@ -35,11 +36,13 @@ public final class GardenArchive {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
     private final File dataFolder;
+    private final GardenRecords records;
     private final IslandWorldService worlds;
     private final Logger logger;
 
-    public GardenArchive(File dataFolder, IslandWorldService worlds, Logger logger) {
+    public GardenArchive(File dataFolder, GardenRecords records, IslandWorldService worlds, Logger logger) {
         this.dataFolder = dataFolder;
+        this.records = records;
         this.worlds = worlds;
         this.logger = logger;
     }
@@ -95,10 +98,10 @@ public final class GardenArchive {
     /** Copies one Garden into a new folder under {@code deleted/}. Throws if any of it could not be copied. */
     public File keep(UUID garden, String owner, String reason) throws Exception {
         File target = fresh("deleted", STAMP.format(LocalDateTime.now()) + "-" + garden);
-        for (String store : STORES) {
-            Path file = new File(new File(dataFolder, store), garden + ".yml").toPath();
-            if (Files.exists(file)) {
-                Files.copy(file, target.toPath().resolve(store + ".yml"));
+        for (GardenRecords.Kind kind : GardenRecords.Kind.values()) {
+            String text = records.load(kind, garden);
+            if (text != null) {
+                Files.writeString(target.toPath().resolve(kind.folder() + ".yml"), text);
             }
         }
         String name = GardenWorlds.worldName(garden);
@@ -110,10 +113,10 @@ public final class GardenArchive {
         return target;
     }
 
-    /** Removes a Garden's store files, once it has been {@link #keep kept}. */
-    public void removeFiles(UUID garden) throws IOException {
-        for (String store : STORES) {
-            Files.deleteIfExists(new File(new File(dataFolder, store), garden + ".yml").toPath());
+    /** Removes what was saved of a Garden, once it has been {@link #keep kept}. */
+    public void removeRecords(UUID garden) throws IOException {
+        for (GardenRecords.Kind kind : GardenRecords.Kind.values()) {
+            records.remove(kind, garden);
         }
     }
 

@@ -51,6 +51,8 @@ import com.mystipixel.royalgarden.pest.PestHolders;
 import com.mystipixel.royalgarden.pest.PestMenu;
 import com.mystipixel.royalgarden.pest.PestService;
 import com.mystipixel.royalgarden.pest.PestStore;
+import com.mystipixel.royalgarden.storage.GardenRecords;
+import com.mystipixel.royalgarden.storage.LocalRecords;
 import com.mystipixel.royalgarden.upgrade.UpgradeConfig;
 import com.mystipixel.royalgarden.upgrade.UpgradeHolders;
 import com.mystipixel.royalgarden.upgrade.UpgradeMenu;
@@ -140,7 +142,7 @@ public final class RoyalGardenExtension extends Extension {
     private PestService pests;
     private PestHolders pestHolders;
     private BukkitTask pestConfiner;
-    private YamlWriter writer;
+    private GardenRecords records;
     private GardenOwners owners;
     private org.bukkit.event.Listener coopGardens;
     private org.bukkit.event.Listener purchaseGuard;
@@ -403,8 +405,8 @@ public final class RoyalGardenExtension extends Extension {
         com.mystipixel.royalgarden.garden.Farmhouse.configure(data, config.yaml().getConfigurationSection("farmhouse"),
                 getLogger());
 
-        this.writer = new YamlWriter(getLogger());
-        GardenStore store = new GardenStore(data, getLogger(), writer);
+        this.records = new LocalRecords(data, getLogger(), new YamlWriter(getLogger()));
+        GardenStore store = new GardenStore(records, getLogger());
         this.presets = new PresetLibrary(data, messages, getLogger());
         if (presets.isBroken()) {
             // presets.yml has no defaults behind it: running now would show an empty catalogue
@@ -432,7 +434,7 @@ public final class RoyalGardenExtension extends Extension {
             }
         });
 
-        this.archive = new GardenArchive(data, worlds, getLogger());
+        this.archive = new GardenArchive(data, records, worlds, getLogger());
         owners.setHost(() -> hostProfiles(host));
         owners.setOnLoading(player -> messages.send(player, "garden-loading"));
         owners.setDeleteWithProfile(config.deleteGardenWithProfile());
@@ -472,7 +474,7 @@ public final class RoyalGardenExtension extends Extension {
         declare(CommandGarden.ADMIN, PermissionDefault.OP, "Manage presets and other players' Gardens.");
 
         this.milestoneConfig = new MilestoneConfig(data, getLogger());
-        this.milestoneStore = new MilestoneStore(data, getLogger(), writer);
+        this.milestoneStore = new MilestoneStore(records, getLogger());
         MilestoneService milestones = new MilestoneService(milestoneConfig, milestoneStore, messages);
         this.placedBlocks = new PlacedBlocks(getPlugin(), milestoneConfig);
         this.milestoneListener = new MilestoneListener(milestones, placedBlocks);
@@ -510,7 +512,7 @@ public final class RoyalGardenExtension extends Extension {
         this.unloadTicker = Bukkit.getScheduler().runTaskTimer(getPlugin(), unloader::tick, 20L, 20L);
 
         this.visitorConfig = new VisitorConfig(data, getLogger());
-        VisitorStore visitorStore = new VisitorStore(data, getLogger(), writer);
+        VisitorStore visitorStore = new VisitorStore(records, getLogger());
         this.visitors = new VisitorService(visitorConfig, visitorStore, messages, getLogger());
         visitors.setLevels(levels::level, (owner, amount) -> levels.give(owner, amount, "level-source-visitor"));
         visitors.setHasGarden(gardens::hasGarden);
@@ -531,7 +533,7 @@ public final class RoyalGardenExtension extends Extension {
         scheduleVisitorArrivals();
         visitorNpcs.syncAll();
         this.upgradeConfig = new UpgradeConfig(data, getLogger());
-        this.upgrades = new UpgradeService(upgradeConfig, new UpgradeStore(data, getLogger()), milestoneConfig,
+        this.upgrades = new UpgradeService(upgradeConfig, new UpgradeStore(records, getLogger()), milestoneConfig,
                 messages, purchases);
         upgrades.setXp((owner, amount) -> levels.give(owner, amount, "level-source-upgrade"));
         upgrades.onChange(UpgradeHolders::refresh);
@@ -542,7 +544,7 @@ public final class RoyalGardenExtension extends Extension {
 
         // The Composter runs while its owner is away and catches up when next touched.
         this.composterConfig = new ComposterConfig(data, getLogger(), milestoneConfig);
-        this.composter = new ComposterService(composterConfig, new ComposterStore(data, getLogger(), writer), messages,
+        this.composter = new ComposterService(composterConfig, new ComposterStore(records, getLogger()), messages,
                 purchases, getLogger());
         composter.setXp((owner, amount) -> levels.give(owner, amount, "level-source-composter"));
         ComposterMenu composterMenu = new ComposterMenu(composter, messages, menu::open);
@@ -560,7 +562,7 @@ public final class RoyalGardenExtension extends Extension {
         scheduleComposter();
 
         this.pestConfig = new PestConfig(data, getLogger());
-        this.pests = new PestService(getPlugin(), pestConfig, new PestStore(data, getLogger(), writer), messages, gardens,
+        this.pests = new PestService(getPlugin(), pestConfig, new PestStore(records, getLogger()), messages, gardens,
                 getLogger());
         pests.setRateMultiplier(() -> mayors.serverMultiplier("garden_pest_rate"));
         VisitorService copperPayer = visitors;
@@ -690,10 +692,10 @@ public final class RoyalGardenExtension extends Extension {
             visits.left(player);
         });
         // an id is recorded for every profile someone plays, so ask whether anything was done with it
-        YamlWriter files = writer;
+        GardenRecords saved = records;
         owners.setInUse(garden -> gardens.isInUse(garden)
-                || files.exists(new File(new File(data, "milestones"), garden + ".yml"))
-                || files.exists(new File(new File(data, "upgrades"), garden + ".yml"))
+                || saved.exists(GardenRecords.Kind.MILESTONES, garden)
+                || saved.exists(GardenRecords.Kind.UPGRADES, garden)
                 || !composter.store().peek(garden).untouched()
                 || visitors.store().peek(garden).served() > 0
                 || pests.store().peek(garden).kills() > 0);
@@ -706,11 +708,8 @@ public final class RoyalGardenExtension extends Extension {
             String player = GardenOwners.nameOf(garden) + " (" + GardenOwners.playerOf(garden) + "), profile "
                     + GardenOwners.profileOf(garden);
             return gardens.delete(garden, evacuationPoint(host), () -> {
-                for (String store : GardenArchive.STORES) {
-                    files.flush(new File(new File(data, store), garden + ".yml").toPath());
-                }
                 File kept = copies.keep(garden, player, why);
-                copies.removeFiles(garden);
+                copies.removeRecords(garden);
                 getLogger().info("A copy of Garden " + garden + " of " + player + " is in deleted/" + kept.getName()
                         + "/.");
             });
@@ -1028,9 +1027,9 @@ public final class RoyalGardenExtension extends Extension {
             owners.deactivate();                     // after every save above, which looks Gardens up by player
             owners = null;
         }
-        if (writer != null) {
-            writer.close();                          // after every save above
-            writer = null;
+        if (records != null) {
+            records.close();                         // after every save above
+            records = null;
         }
         PluginManager plugins = Bukkit.getPluginManager();
         plugins.removePermission(CommandGarden.PERMISSION);

@@ -1,15 +1,14 @@
 package com.mystipixel.royalgarden.pest;
 
+import com.mystipixel.royalgarden.storage.GardenRecords;
+import com.mystipixel.royalgarden.storage.GardenRecords.Kind;
 import com.mystipixel.royalgarden.garden.GardenLayout;
 import com.mystipixel.royalgarden.garden.PeekCache;
-import com.mystipixel.royalgarden.garden.YamlWriter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -153,29 +152,30 @@ public final class PestStore {
         }
     }
 
-    private final File dir;
+    private final GardenRecords records;
     private final Logger logger;
-    private final YamlWriter writer;
     private final Map<UUID, Data> cache = new ConcurrentHashMap<>();
     private final PeekCache<Data> peeked = new PeekCache<>();
     private final Set<UUID> unreadable = ConcurrentHashMap.newKeySet();
 
-    public PestStore(File dataFolder, Logger logger, YamlWriter writer) {
-        this.dir = new File(dataFolder, "pests");
+    public PestStore(GardenRecords records, Logger logger) {
+        this.records = records;
         this.logger = logger;
-        this.writer = writer;
-        if (!dir.exists() && !dir.mkdirs()) {
-            logger.warning("Could not create " + dir + "; pests will not persist.");
-        }
     }
 
-    private File fileFor(UUID player) {
-        return new File(dir, player + ".yml");
+    /** Whether anything may be charged or paid out for it now; see {@link GardenRecords#mayPay}. */
+    public boolean mayPay(UUID player) {
+        return records.mayPay(player);
     }
 
     /** Read from disk the first time. */
     public Data get(UUID player) {
-        return cache.computeIfAbsent(player, id -> read(id, true));
+        Data cached = cache.get(player);
+        if (cached != null) {
+            return cached;
+        }
+        // not kept: another server may have it, so what is read later must be fresh
+        return records.ready(player) ? cache.computeIfAbsent(player, id -> read(id, true)) : new Data();
     }
 
     /**
@@ -184,36 +184,36 @@ public final class PestStore {
      */
     public Data peek(UUID player) {
         Data cached = cache.get(player);
-        return cached != null ? cached : peeked.get(player, id -> read(id, false));
+        if (cached != null) {
+            return cached;
+        }
+        return records.known(player) ? peeked.get(player, id -> read(id, false)) : new Data();
     }
 
-    /** True if this player's file could not be read, so nothing of theirs may change. */
+    /** True if theirs could not be read, or another server has their Garden, so nothing of theirs may change. */
     public boolean readOnly(UUID player) {
+        if (!records.ready(player)) {
+            return true;
+        }
         get(player);
         return unreadable.contains(player);
     }
 
     private Data read(UUID player, boolean keep) {
         Data data = new Data();
-        File file = fileFor(player);
-        if (!writer.exists(file)) {
-            return data;
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
+        YamlConfiguration yaml;
         try {
-            writer.load(yaml, file);
+            yaml = GardenRecords.parse(keep ? records.load(Kind.PESTS, player) : records.peek(Kind.PESTS, player));
+            if (yaml == null) {
+                return data;
+            }
         } catch (IOException | InvalidConfigurationException broken) {
             if (!keep) {
                 return data;
             }
-            File aside = new File(dir, player + ".yml.broken-" + System.currentTimeMillis());
-            try {
-                Files.copy(file.toPath(), aside.toPath());
-            } catch (IOException copyFailed) {
-                logger.log(Level.WARNING, "Could not copy " + file + " aside", copyFailed);
-            }
+            String aside = records.keepBroken(Kind.PESTS, player);
             logger.severe("The pests of " + player + " could not be read (" + broken.getMessage()
-                    + "); a copy is at " + aside.getName() + " and they will not change until it is fixed.");
+                    + "); a copy is at " + aside + " and they will not change until it is fixed.");
             unreadable.add(player);
             return data;
         }
@@ -274,7 +274,7 @@ public final class PestStore {
         if (contents == null) {
             return false;
         }
-        writer.write(fileFor(player).toPath(), contents);
+        records.write(Kind.PESTS, player, contents, null);
         return true;
     }
 
@@ -285,7 +285,7 @@ public final class PestStore {
             return false;
         }
         try {
-            writer.writeNow(fileFor(player).toPath(), contents);
+            records.writeNow(Kind.PESTS, player, contents);
             return true;
         } catch (IOException e) {
             logger.log(Level.SEVERE, "Could not save the pests of " + player, e);

@@ -211,6 +211,9 @@ public final class GardenWorlds {
         if (cached != null) {
             return cached;
         }
+        if (!store.ready(owner)) {
+            return store.view(owner);
+        }
         if (Bukkit.isPrimaryThread()) {
             return store.get(owner);
         }

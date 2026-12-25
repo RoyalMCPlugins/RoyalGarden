@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.pest;
 
+import com.mystipixel.royalgarden.storage.LocalRecords;
 import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.garden.GardenLayout;
 import com.mystipixel.royalgarden.garden.GardenState;
@@ -39,13 +40,13 @@ class PestToolsTest {
         UUID garden = UUID.randomUUID();
         long now = System.currentTimeMillis();
         YamlWriter writer = new YamlWriter(LOGGER);
-        PestStore store = new PestStore(data.toFile(), LOGGER, writer);
+        PestStore store = new PestStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         PestStore.Data pests = store.get(garden);
         pests.setSprayedUntil(3, now + 60_000);
         pests.setTraps(4, 2);
         assertTrue(store.saveNow(garden));
 
-        PestStore.Data read = new PestStore(data.toFile(), LOGGER, writer).get(garden);
+        PestStore.Data read = new PestStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER).get(garden);
         assertTrue(read.isSprayed(3, now));
         assertFalse(read.isSprayed(3, now + 60_001));
         assertFalse(read.isSprayed(4, now));
@@ -83,7 +84,7 @@ class PestToolsTest {
     void whoMayVisitIsKeptWithTheGarden() {
         UUID garden = UUID.randomUUID();
         YamlWriter writer = new YamlWriter(LOGGER);
-        GardenStore store = new GardenStore(data.toFile(), LOGGER, writer);
+        GardenStore store = new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         GardenState state = store.get(garden);
         assertNull(Access.parse(state.access()), "not chosen: the config decides");
         state.setAccess(Access.COOP.key());
@@ -93,7 +94,7 @@ class PestToolsTest {
         state.setLevelPaid(7);
         state.forceUnlock(0, 0);
         assertTrue(store.save(state));
-        store = new GardenStore(data.toFile(), LOGGER, writer);
+        store = new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         assertEquals(new GardenStore.Summary(1, 1234, 7), store.summary(garden), "read without loading the Garden");
         assertNull(store.peek(garden));
         assertNull(store.summary(UUID.randomUUID()), "no Garden");
@@ -106,7 +107,7 @@ class PestToolsTest {
     void harvestsCanBeReadWithoutLoadingThem() {
         UUID garden = UUID.randomUUID();
         YamlWriter writer = new YamlWriter(LOGGER);
-        MilestoneStore store = new MilestoneStore(data.toFile(), LOGGER, writer);
+        MilestoneStore store = new MilestoneStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         assertEquals(0, store.peek(UUID.randomUUID()).size());
         store.add(garden, "wheat", 7);
         assertEquals(7L, store.peek(garden).get("wheat"));

@@ -52,7 +52,13 @@ import com.mystipixel.royalgarden.pest.PestMenu;
 import com.mystipixel.royalgarden.pest.PestService;
 import com.mystipixel.royalgarden.pest.PestStore;
 import com.mystipixel.royalgarden.storage.GardenRecords;
+import com.mystipixel.royalgarden.garden.SharedGardens;
+import com.mystipixel.royalgarden.garden.GardenHolds;
+import com.mystipixel.royalgarden.garden.ServerSwitches;
+import com.mystipixel.royalgarden.storage.GardenRow;
 import com.mystipixel.royalgarden.storage.LocalRecords;
+import com.mystipixel.royalgarden.storage.StorageMove;
+import com.mystipixel.royalgarden.storage.StorageSettings;
 import com.mystipixel.royalgarden.upgrade.UpgradeConfig;
 import com.mystipixel.royalgarden.upgrade.UpgradeHolders;
 import com.mystipixel.royalgarden.upgrade.UpgradeMenu;
@@ -143,6 +149,10 @@ public final class RoyalGardenExtension extends Extension {
     private PestHolders pestHolders;
     private BukkitTask pestConfiner;
     private GardenRecords records;
+    // storage.type: mysql; null for files
+    private SharedGardens shared;
+    private BukkitTask sharedTicker;
+    private org.bukkit.event.Listener serverSwitches;
     private GardenOwners owners;
     private org.bukkit.event.Listener coopGardens;
     private org.bukkit.event.Listener purchaseGuard;
@@ -405,7 +415,10 @@ public final class RoyalGardenExtension extends Extension {
         com.mystipixel.royalgarden.garden.Farmhouse.configure(data, config.yaml().getConfigurationSection("farmhouse"),
                 getLogger());
 
-        this.records = new LocalRecords(data, getLogger(), new YamlWriter(getLogger()));
+        if (!openRecords(host, data)) {
+            this.config = null;
+            return;
+        }
         GardenStore store = new GardenStore(records, getLogger());
         this.presets = new PresetLibrary(data, messages, getLogger());
         if (presets.isBroken()) {
@@ -414,13 +427,15 @@ public final class RoyalGardenExtension extends Extension {
                     + " Gardens are untouched.");
             this.config = null;
             this.presets = null;
+            closeRecords();
             this.idleReason = "presets.yml could not be read, see console";
             return;
         }
         this.owners = new GardenOwners(getPlugin(), data, getLogger());
-        if (!owners.load()) {
+        if (shared == null && !owners.load()) {
             this.owners = null;
             this.config = null;
+            closeRecords();
             this.idleReason = "profile-gardens.yml could not be read, see console";
             return;
         }
@@ -435,6 +450,10 @@ public final class RoyalGardenExtension extends Extension {
         });
 
         this.archive = new GardenArchive(data, records, worlds, getLogger());
+        if (shared != null) {
+            shared.connect(getPlugin(), owners, gardens, archive, worlds, here(host));
+            owners.setOnElsewhere((player, server) -> messages.send(player, "garden-elsewhere", "%server%", server));
+        }
         owners.setHost(() -> hostProfiles(host));
         owners.setOnLoading(player -> messages.send(player, "garden-loading"));
         owners.setDeleteWithProfile(config.deleteGardenWithProfile());
@@ -445,6 +464,10 @@ public final class RoyalGardenExtension extends Extension {
         ContestsHook contests = new ContestsHook(getLogger(), (player, command) ->
                 com.mystipixel.royalskyblock.listener.CommandGateListener.refuse(host, player, command));
         Purchases purchases = new Purchases(currency, host::purseBalance, econGuard, contests, messages, getLogger());
+        if (shared != null && ServerSwitches.supported()) {
+            this.serverSwitches = new ServerSwitches(purchases);
+            Bukkit.getPluginManager().registerEvents(serverSwitches, getPlugin());
+        }
         RewardCommands.configure(player -> balance(host, player), econGuard,
                 task -> Bukkit.getScheduler().runTask(getPlugin(), task));
         UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
@@ -624,6 +647,7 @@ public final class RoyalGardenExtension extends Extension {
         garden.setPests(pests, pestMenu);
         garden.setClearing(clearing);
         garden.setVisits(visits);
+        garden.setShared(shared);
         this.gardenCommand = garden;
         this.deskCommand = new CommandDesk(getPlugin(), config.commandName("desk", "desk"), menu);
         gardenCommand.register();
@@ -632,6 +656,113 @@ public final class RoyalGardenExtension extends Extension {
         getLogger().info("Ready: /" + gardenCommand.getName() + ", /" + deskCommand.getName()
                 + ", Sam at the desk, " + GardenLayout.grid() + "×" + GardenLayout.grid()
                 + " plots of " + GardenLayout.plotSize() + ".");
+    }
+
+    // Local files or the database. False, with the reason for idleCommand, if neither can be used.
+    private boolean openRecords(RoyalSkyblockPlugin host, File data) {
+        StorageSettings settings;
+        try {
+            settings = StorageSettings.read(config.yaml(), host.conf(), data, getPlugin().getDataFolder());
+        } catch (StorageSettings.InvalidException wrong) {
+            getLogger().severe("RoyalGarden is idle: " + wrong.getMessage() + ". Fix it and restart.");
+            this.idleReason = "the storage settings in config.yml can't be used, see console";
+            return false;
+        }
+        if (settings.database() == null) {
+            if (StorageMove.isUnfinished(data)) {
+                getLogger().severe("RoyalGarden is idle: the server stopped in the middle of moving Gardens into or out"
+                        + " of a database. Set storage.type back to mysql and start once, so the move is finished; then"
+                        + " change it to local again if that is what you want.");
+                this.idleReason = "its Gardens were being moved when the server stopped, see console";
+                return false;
+            }
+            if (StorageMove.movedAway(data)) {
+                getLogger().severe("RoyalGarden is idle: this server's Gardens were moved to a database, but storage.type"
+                        + " is local, so everyone would start on an empty Garden. Set storage.type back to mysql and"
+                        + " restart. To go back to files for good, run /garden storage export there first. (If you want"
+                        + " to start over with no Gardens, delete storage-moved.txt in " + data + ".)");
+                this.idleReason = "its Gardens are in a database that is not set up, see console";
+                return false;
+            }
+            this.records = new LocalRecords(data, getLogger(), new YamlWriter(getLogger()));
+            return true;
+        }
+        try {
+            this.shared = new SharedGardens(settings, data, getLogger());
+        } catch (java.io.IOException inUse) {
+            getLogger().severe("RoyalGarden is idle: " + inUse.getMessage());
+            this.idleReason = "its folder can't be used, see console";
+            return false;
+        }
+        this.records = shared.records();
+        return true;
+    }
+
+    private void closeRecords() {
+        if (records != null) {
+            records.close();
+            records = null;
+        }
+        if (shared != null) {
+            shared.disconnect(worlds);
+            shared = null;
+        }
+    }
+
+    /**
+     * Whether several servers can share these Gardens. RoyalSkyblock asks by reflection before it lets players change
+     * server, possibly before this has started.
+     */
+    public boolean sharedBetweenServers() {
+        return StorageSettings.isMysql(dataDir());
+    }
+
+    private void tickShared() {
+        if (shared != null) {
+            gardens.saveAgain();
+            shared.tick();
+        }
+    }
+
+    private GardenHolds.Here here(RoyalSkyblockPlugin host) {
+        return new GardenHolds.Here() {
+            @Override
+            public boolean needs(java.util.UUID garden) {
+                return hasOwner(garden) || hasWorld(garden) || gardens.isOpening(garden);
+            }
+
+            @Override
+            public boolean hasOwner(java.util.UUID garden) {
+                return GardenOwners.onlineOwner(garden) != null;
+            }
+
+            @Override
+            public boolean hasWorld(java.util.UUID garden) {
+                return gardens.hasWorld(garden);
+            }
+
+            @Override
+            public void closeWorld(java.util.UUID garden, boolean save) {
+                gardens.close(garden, save, evacuationPoint(host));
+            }
+
+            @Override
+            public void drop(java.util.UUID garden) {
+                clearing.save(garden);
+                letGo(garden);
+                gardens.drop(garden);
+            }
+
+            @Override
+            public void lost(java.util.UUID garden) {
+                owners.lost(garden);
+            }
+
+            @Override
+            public void changed(java.util.List<GardenRow> rows) {
+                owners.changed(rows);
+            }
+        };
     }
 
     // NaN when it can't be told
@@ -736,6 +867,10 @@ public final class RoyalGardenExtension extends Extension {
      * Safe to call again: it does nothing once open or while the move runs.
      */
     private void openGardens() {
+        if (shared != null) {
+            restartShared();
+            return;
+        }
         if (moving) {
             return;
         }
@@ -755,6 +890,13 @@ public final class RoyalGardenExtension extends Extension {
                 }
             }
         }, 1L, 20L);
+    }
+
+    // The ticker opens the database once the worlds can be read.
+    private void restartShared() {
+        if (sharedTicker == null || sharedTicker.isCancelled()) {
+            sharedTicker = Bukkit.getScheduler().runTaskTimer(getPlugin(), this::tickShared, 1L, 20L);
+        }
     }
 
     private void moveToProfiles() {
@@ -1027,10 +1169,15 @@ public final class RoyalGardenExtension extends Extension {
             owners.deactivate();                     // after every save above, which looks Gardens up by player
             owners = null;
         }
-        if (records != null) {
-            records.close();                         // after every save above
-            records = null;
+        if (sharedTicker != null) {
+            sharedTicker.cancel();
+            sharedTicker = null;
         }
+        if (serverSwitches != null) {
+            HandlerList.unregisterAll(serverSwitches);
+            serverSwitches = null;
+        }
+        closeRecords();                              // after every save above
         PluginManager plugins = Bukkit.getPluginManager();
         plugins.removePermission(CommandGarden.PERMISSION);
         plugins.removePermission(CommandDesk.PERMISSION);

@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -34,6 +35,7 @@ public final class GardenStore {
     private final Logger logger;
     // concurrent: placeholders peek at it from scoreboard threads
     private final Map<UUID, GardenState> cache = new ConcurrentHashMap<>();
+    private final Set<UUID> unsaved = ConcurrentHashMap.newKeySet();
 
     public GardenStore(GardenRecords records, Logger logger) {
         this.records = records;
@@ -42,7 +44,7 @@ public final class GardenStore {
 
     /** Read from disk the first time and cached after. */
     public GardenState get(UUID owner) {
-        GardenState cached = cache.get(owner);
+        GardenState cached = owner == null ? null : cache.get(owner);
         if (cached != null) {
             return cached;
         }
@@ -50,7 +52,7 @@ public final class GardenStore {
             return cache.computeIfAbsent(owner, id -> read(id, true));
         }
         // not kept: another server may have it, so what is read later must be fresh
-        GardenState view = view(owner);
+        GardenState view = owner == null ? null : view(owner);
         return view != null ? view : closed(owner);
     }
 
@@ -136,7 +138,25 @@ public final class GardenStore {
     public void unload(UUID owner) {
         peeked.forget(owner);
         views.forget(owner);
-        cache.remove(owner);
+        GardenState last = cache.remove(owner);
+        if (last != null && unsaved.contains(owner)) {
+            saveLater(last);
+        }
+        unsaved.remove(owner);
+    }
+
+    /**
+     * Queues again what {@link #save} could not write. Most of its callers take back what they did then; the others
+     * leave a change that would otherwise only be saved along with the next one.
+     */
+    public void saveAgain() {
+        for (UUID owner : Set.copyOf(unsaved)) {
+            GardenState state = cache.get(owner);
+            unsaved.remove(owner);
+            if (state != null) {
+                saveLater(state);
+            }
+        }
     }
 
     public boolean exists(UUID owner) {
@@ -271,15 +291,18 @@ public final class GardenStore {
         }
         try {
             records.writeNow(Kind.GARDEN, state.owner(), contents);
+            unsaved.remove(state.owner());
             return true;
         } catch (IOException e) {
             logger.log(Level.SEVERE, "Could not save Garden state for " + state.owner(), e);
+            unsaved.add(state.owner());
             return false;
         }
     }
 
     /** As {@link #save}, but written on the writer thread: for changes nothing was paid for, such as XP. */
     public void saveLater(GardenState state) {
+        unsaved.remove(state.owner());
         String contents = snapshot(state);
         if (contents != null) {
             records.write(Kind.GARDEN, state.owner(), contents, null);
@@ -300,6 +323,11 @@ public final class GardenStore {
         List<String> plots = new ArrayList<>();
         for (int[] plot : state.plots()) {
             plots.add(plot[0] + "," + plot[1]);
+        }
+        UUID profile = GardenOwners.profileOf(state.owner());
+        if (profile != null) {                         // never read: to match it by hand if the index is lost
+            yaml.set("player", GardenOwners.playerOf(state.owner()).toString());
+            yaml.set("profile", profile.toString());
         }
         yaml.set("unlocked", plots);
         writeMap(yaml, "presets", state.presetsByKey());

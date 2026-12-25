@@ -241,6 +241,7 @@ public final class VisitorStore {
             records.writeNow(Kind.VISITORS, player, contents);
         } catch (IOException e) {
             logger.log(Level.SEVERE, "Could not save visitors for " + player, e);
+            records.write(Kind.VISITORS, player, contents, null);     // no caller takes its change back
         }
     }
 

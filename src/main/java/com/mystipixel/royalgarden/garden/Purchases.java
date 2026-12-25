@@ -131,6 +131,12 @@ public final class Purchases {
         });
     }
 
+    /** Whether medals of the player's are being taken right now. */
+    public boolean isPaying(UUID player) {
+        Long since = waiting.get(player);
+        return since != null && System.currentTimeMillis() - since < WAIT_MILLIS;
+    }
+
     // null for a free cost and for any currency of the host's
     private Medal medal(Cost cost) {
         Medal medal = cost.isFree() ? null : Medal.ofCurrency(cost.currency());

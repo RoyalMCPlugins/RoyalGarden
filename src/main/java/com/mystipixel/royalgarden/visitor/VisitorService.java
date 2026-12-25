@@ -317,6 +317,10 @@ public final class VisitorService {
             messages.send(player, "visitor-gone");
             return false;
         }
+        if (!store.mayPay(owner)) {
+            messages.send(player, "storage-busy");
+            return false;
+        }
         List<TestableItem> lookups = new ArrayList<>();
         List<String> missing = new ArrayList<>();
         for (Offer.Wanted wanted : offer.items()) {

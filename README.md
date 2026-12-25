@@ -200,7 +200,8 @@ stay closed until the copy is done. Then, as each player next joins, their Garde
 profile that is not Ironman**, or the oldest one if all are; their other profiles start a new Garden. An old
 Garden keeps the player's UUID as its id, so nothing on disk is renamed or moved. To undo it, put the old jar
 back and delete `profile-gardens.yml`: every old Garden is where that version looks for it, with whatever was
-done in it since, and the copy is there for going back further.
+done in it since, and the copy is there for going back further. (With `storage.type: mysql` that record is in the
+database; see [Files or a database](#files-or-a-database).)
 
 **Changing which profile has it.** `/garden profiles <player>` lists a player's Gardens and
 `/garden move <player> <from> <to>` gives one to another profile (they trade places if both have one). The
@@ -495,6 +496,40 @@ player's Garden). Admins: `/garden pests <player> spawn [pest|random] [plot]` (o
 but within the caps; the Garden must be loaded), `clear`, `stats` and `reset-stats`. The console can run
 it too.
 
+### Files or a database
+
+`storage.type` in `config.yml` decides where Gardens are saved (restart to change it):
+
+- `local`, the default: files in this folder.
+- `mysql`: a MySQL or MariaDB database. By default it uses the login in RoyalSkyblock's own `storage.mysql` block,
+  whatever RoyalSkyblock's `storage.type` is; set `use-royalskyblock-login: false` to give it another one. The
+  tables start with `royalgarden_`.
+
+Garden **worlds** are kept by RoyalSkyblock, as files or in MySQL, by its `world.slime-data-source`.
+
+**Moving to the database.** Make a backup, set `storage.type: mysql` and restart. The first start moves everything
+over, checks it, and keeps the files with `.migrated` behind their names. **Moving back:** with every player offline,
+run `/garden storage export`, set `storage.type: local` and restart. Do that before going back to an older version of
+RoyalGarden too: older versions only know files. `/garden storage` shows where Gardens are saved.
+
+**If the database can't be reached**, players keep their Garden and what they do in it is kept on this server and
+sent later, also after a restart. Buying, claiming and rewards stop after about ten seconds until it is back. A server
+that is cut off for more than a minute and a half loses its Gardens to any other server that needs them; what it could
+not send by then is kept in `unsent/refused/` and not used.
+
+**Several servers, one database.** This is for servers behind one proxy with RoyalSkyblock's `network.enabled` (see
+its README). On every server: the same RoyalSkyblock and RoyalGarden version and configs, `storage.type: mysql` in
+both, `world.slime-data-source: mysql` in RoyalSkyblock, and a `storage.server-id` of its own.
+
+- A Garden is open on one server at a time and follows its player: when they change server, the old one closes it and
+  the new one opens it, usually within a second or two. After a crash that can take up to a minute and a half.
+- A second server with Gardens of its own adds them with `/garden storage import`. Where the database has one for that
+  profile already, that one stays. Copy the worlds first, with RoyalSkyblock's `/is admin worlds copy file-to-mysql`.
+- Admin commands work on the server a Garden is open on, or on any server while it is open nowhere. The same goes for
+  commands other plugins run, such as `garden xp <player> give 50`: run them on the server the player is on.
+- `/garden visit` reaches players on the same server.
+- `presets/`, `presets.yml` and the other configs are files on each server; keep them the same.
+
 ### Visiting other Gardens
 
 With `visiting.enabled: true` in `config.yml`, players run `/garden visit <player>` to look around the Garden of
@@ -537,7 +572,7 @@ crops), `%royalgarden_milestone_<crop>_harvested%` and `%royalgarden_milestone_<
 `/garden capture <id>` · `apply <id>` · `flat` · `bedrock` · `default [id]` · `delete <id>` · `presets` ·
 `reload` · `reset <player> [world]` · `unlock <player> <plot>` · `lock <player> <plot>` · `clear <player> <plot>` ·
 `visit <player>` · `info <player>` · `milestones <player>` · `milestone <player> <crop> <amount>|reset` ·
-`level <player>` · `xp <player> give|take|set <amount>` ·
+`storage [import|export]` · `level <player>` · `xp <player> give|take|set <amount>` ·
 `visitor <player> add [visitor]|clear|stats|reset-stats` · `upgrade <player> <crop> <level>|reset` ·
 `composter <player> give-matter|give-fuel <amount>|collect|reset` ·
 `pests <player> spawn [pest] [plot]|clear|stats|reset-stats`

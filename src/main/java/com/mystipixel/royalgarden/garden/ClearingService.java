@@ -114,6 +114,13 @@ public final class ClearingService implements Listener {
         dirty.clear();
     }
 
+    /** Saves the progress of one Garden that is about to be dropped. */
+    public void save(UUID owner) {
+        if (dirty.remove(owner)) {
+            worlds.saveLater(worlds.state(owner));
+        }
+    }
+
     public int required() {
         return config.clearing().required();
     }
@@ -288,6 +295,11 @@ public final class ClearingService implements Listener {
      * @param owner the owner if online, for the message; rewards run through the console either way
      */
     public void finish(GardenState state, int px, int pz, Player owner) {
+        if (!worlds.mayPay(state.owner())) {
+            // looked at again by checkNext, until its reward can be given
+            verified.remove(GardenWorlds.worldName(state.owner()) + "/" + GardenLayout.plotName(px, pz));
+            return;
+        }
         if (!state.finishClearing(px, pz)) {
             return;
         }

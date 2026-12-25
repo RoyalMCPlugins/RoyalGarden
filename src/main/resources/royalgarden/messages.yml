@@ -10,6 +10,10 @@ garden-open-failed: "&cYour Garden could not be opened. The error is in the serv
 # While it is not known yet which of their profiles' Gardens to open (moments after joining).
 garden-loading: "&7Your Garden is still loading, try again in a moment."
 garden-unreadable: "&cYour Garden's data could not be read. Please contact staff; nothing has been lost."
+# With storage.type: mysql in config.yml. %server%
+garden-elsewhere: "&7Your Garden is still being closed on &f%server%&7. It opens here as soon as that is done."
+# With storage.type: mysql, while the database can't be reached.
+storage-busy: "&cYour Garden can't be saved right now, so nothing was taken. Try again in a moment."
 
 # %plot% %cost% %count% (farmable plots now owned, the farmhouse not counted)
 unlocked: "&aUnlocked plot &f%plot%&a for &e%cost%&a. &7(%count% plots)"
@@ -227,7 +231,7 @@ clearing-done: "&aPlot &f%plot%&a is clear. You can build on it now."
 
 # Admin (/garden <subcommand>).
 no-permission: "&cYou cannot do that."
-admin-help: "&7/garden&8: &7go to your Garden. &7/garden milestones&8: &7your Crop Milestones. &7/garden visitors&8: &7your visitors. &7/garden upgrades&8: &7crop upgrades. &7/garden composter&8: &7your Composter. &7/garden pests&8: &7your pests. Admin: &fcapture <name>, apply <name>, flat, bedrock, default [name], delete <name>, presets, reload, reset <player> [world], unlock|lock|clear <player> <plot>, farmhouse [set|unset <spot>], visit <player>, info <player>, profiles <player>, move <player> <from profile> <to profile>, milestones <player>, milestone <player> <crop> <amount>|reset, level <player>, xp <player> give|take|set <amount>, visitor <player> add [visitor]|clear|stats|reset-stats, upgrade <player> <crop> <level>|reset, composter <player> give-matter|give-fuel <amount>|collect|reset, pests <player> spawn [pest] [plot]|clear|stats|reset-stats"
+admin-help: "&7/garden&8: &7go to your Garden. &7/garden milestones&8: &7your Crop Milestones. &7/garden visitors&8: &7your visitors. &7/garden upgrades&8: &7crop upgrades. &7/garden composter&8: &7your Composter. &7/garden pests&8: &7your pests. Admin: &fcapture <name>, apply <name>, flat, bedrock, default [name], delete <name>, presets, reload, reset <player> [world], unlock|lock|clear <player> <plot>, farmhouse [set|unset <spot>], visit <player>, info <player>, profiles <player>, move <player> <from profile> <to profile>, storage [import|export], milestones <player>, milestone <player> <crop> <amount>|reset, level <player>, xp <player> give|take|set <amount>, visitor <player> add [visitor]|clear|stats|reset-stats, upgrade <player> <crop> <level>|reset, composter <player> give-matter|give-fuel <amount>|collect|reset, pests <player> spawn [pest] [plot]|clear|stats|reset-stats"
 # Wherever an admin command takes <player>, <player>:<profile> means that profile's Garden.
 # %player% %profile%
 admin-profiles-loading: "&7%player%'s profiles are still being read. Try again in a moment."
@@ -336,7 +340,7 @@ admin-pests-cleared: "&aRemoved %amount% pest(s) from %player%'s Garden."
 # %player% %alive% %infested% %killed% %max_per_garden%
 admin-pests-stats: "&a%player%&7: %alive%/%max_per_garden% pests alive, %infested% plot(s) infested, %killed% killed."
 admin-pests-reset: "&aReset %player%'s pest kills."
-console-help: "&7From the console: garden xp|level|milestone|visitor|upgrade|composter|pests|reset|unlock|lock|clear|info|profiles|move|reload …"
+console-help: "&7From the console: garden xp|level|milestone|visitor|upgrade|composter|pests|reset|unlock|lock|clear|info|profiles|move|storage|reload …"
 
 # Buying a plot with unlock.confirm-window set. %plot% %cost% %time%
 unlock-confirm: "&eBuy plot &f%plot%&e for &6%cost%&e? Click again within %time% to confirm."
@@ -380,3 +384,19 @@ pest-trap-bought: "&aSet a trap on plot &f%plot%&a that catches %catches% pest(s
 pest-tool-cannot-afford: "&cYou need %cost%&c for that."
 # Also %pest_name% %copper% %currency% %xp%
 pest-trapped: "&aYour trap on plot &f%plot%&a caught a %pest_name%&a! &7(+%copper% %currency%, +%xp% Garden XP, %left% catches left)"
+
+# With storage.type: mysql, for admins. %player% %server%
+admin-garden-elsewhere: "&c%player%'s Garden is open on the server &f%server%&c. Use the command there."
+# %player%
+admin-garden-unavailable: "&c%player%'s Garden can't be read or changed right now; the database may be unreachable. See the console."
+# %server% %held% %database%
+admin-storage-status: "&7Gardens are stored in the database &f%database%&7. This server is &f%server%&7 and has &f%held%&7 of them open."
+admin-storage-local: "&7Gardens are stored in files on this server. To use a database, see storage in config.yml."
+admin-storage-usage: "&7/garden storage &8- &7where Gardens are saved&8. &7/garden storage import &8- &7add the Gardens from this server's files to the database&8. &7/garden storage export &8- &7write everything in the database to this server's files"
+admin-storage-working: "&7Working on it; the console has the details."
+# %error%
+admin-storage-failed: "&cThat didn't work, and nothing was changed: %error%"
+# %count% %skipped%
+admin-storage-imported: "&aAdded &f%count%&a Gardens to the database. &7Left out because the database has one for that profile already: &f%skipped%"
+# %count%
+admin-storage-exported: "&aWrote &f%count%&a Gardens to this server's files. &7Now set storage.type to local in config.yml and restart. Until then every Garden stays closed."

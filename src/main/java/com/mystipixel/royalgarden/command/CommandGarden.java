@@ -9,6 +9,7 @@ import com.mystipixel.royalgarden.garden.Farmhouse;
 import com.mystipixel.royalgarden.garden.GardenBuilder;
 import com.mystipixel.royalgarden.garden.GardenLayout;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.garden.PresetLibrary;
@@ -136,9 +137,12 @@ public final class CommandGarden extends PluginCommand {
     // call in reward commands.
     @Override
     public void onExecute(CommandSender sender, List<String> args) {
-        if (sender instanceof Player) {
-            return;
+        if (!(sender instanceof Player)) {
+            RewardCommands.duringCommand(() -> console(sender, args));
         }
+    }
+
+    private void console(CommandSender sender, List<String> args) {
         String verb = args.isEmpty() ? "" : args.get(0).toLowerCase(Locale.ROOT);
         String arg = args.size() > 1 ? args.get(1) : null;
         switch (verb) {
@@ -169,6 +173,10 @@ public final class CommandGarden extends PluginCommand {
 
     @Override
     public void onExecute(Player player, List<String> args) {
+        RewardCommands.duringCommand(() -> run(player, args));
+    }
+
+    private void run(Player player, List<String> args) {
         if (args.isEmpty()) {
             visit(player);
             return;
@@ -213,7 +221,7 @@ public final class CommandGarden extends PluginCommand {
             return;
         }
         if (args.get(0).equalsIgnoreCase("access") && visits != null) {
-            visits.access(player, args.size() > 1 ? args.get(1) : null);
+            visits.access(player, args.size() > 1 ? args.get(1) : null, args.size() > 2 ? args.get(2) : null);
             return;
         }
         if (args.get(0).equalsIgnoreCase("visitors") && visitorMenu != null) {
@@ -229,24 +237,16 @@ public final class CommandGarden extends PluginCommand {
 
     @Override
     public List<String> tabComplete(Player player, List<String> args) {
+        if (args.size() > 1 && args.get(0).equalsIgnoreCase("access")) {
+            return visits != null && visits.enabled() ? completeAccess(player, args) : List.of();
+        }
         if (!player.hasPermission(ADMIN)) {
             if (args.size() == 2 && (args.get(0).equalsIgnoreCase("visitors") || args.get(0).equalsIgnoreCase("pests"))) {
                 return "log".startsWith(args.get(1).toLowerCase(Locale.ROOT)) ? List.of("log") : List.of();
             }
             boolean visiting = visits != null && visits.enabled();
-            if (visiting && args.size() == 2 && args.get(0).equalsIgnoreCase("access")) {
-                return accessOptions(args.get(1));
-            }
             if (visiting && args.size() == 2 && args.get(0).equalsIgnoreCase("visit")) {
-                String start = args.get(1).toLowerCase(Locale.ROOT);
-                List<String> names = new ArrayList<>();
-                for (Player online : Bukkit.getOnlinePlayers()) {
-                    if (online != player && player.canSee(online)
-                            && online.getName().toLowerCase(Locale.ROOT).startsWith(start)) {
-                        names.add(online.getName());
-                    }
-                }
-                return names;
+                return starting(othersOnline(player), args.get(1));
             }
             if (args.size() > 1) {
                 return List.of();
@@ -266,7 +266,6 @@ public final class CommandGarden extends PluginCommand {
             String verb = args.get(0).toLowerCase(Locale.ROOT);
             if (args.size() == 2) {
                 switch (verb) {
-                    case "access" -> options.addAll(accessOptions(""));
                     case "farmhouse" -> options.addAll(List.of("set", "unset"));
                     case "apply", "default", "delete" -> {
                         options.addAll(worlds.presets().ids());
@@ -407,14 +406,39 @@ public final class CommandGarden extends PluginCommand {
         }
     }
 
-    private static List<String> accessOptions(String typed) {
-        List<String> out = new ArrayList<>();
-        for (GardenVisits.Access access : GardenVisits.Access.values()) {
-            if (access.key().startsWith(typed.toLowerCase(Locale.ROOT))) {
-                out.add(access.key());
+    private List<String> completeAccess(Player player, List<String> args) {
+        List<String> options = new ArrayList<>();
+        if (args.size() == 2) {
+            for (GardenVisits.Access access : GardenVisits.Access.values()) {
+                options.add(access.key());
+            }
+            options.addAll(List.of("add", "remove", "list"));
+        } else if (args.size() == 3) {
+            UUID garden = GardenOwners.of(player);
+            List<String> friends = garden == null ? List.of() : visits.friends(garden);
+            if (args.get(1).equalsIgnoreCase("remove")) {
+                options.addAll(friends);
+            } else if (args.get(1).equalsIgnoreCase("add")) {
+                options.addAll(othersOnline(player));
+                options.removeAll(friends);
             }
         }
-        return out;
+        return starting(options, args.get(args.size() - 1));
+    }
+
+    private static List<String> othersOnline(Player player) {
+        List<String> names = new ArrayList<>();
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (online != player && player.canSee(online)) {
+                names.add(online.getName());
+            }
+        }
+        return names;
+    }
+
+    private static List<String> starting(List<String> options, String typed) {
+        String start = typed.toLowerCase(Locale.ROOT);
+        return options.stream().filter(option -> option.toLowerCase(Locale.ROOT).startsWith(start)).toList();
     }
 
     private static String lower(String value) {

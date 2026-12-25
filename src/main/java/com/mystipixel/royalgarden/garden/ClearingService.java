@@ -297,10 +297,8 @@ public final class ClearingService implements Listener {
         String[] placeholders = {"%player%", GardenOwners.nameOf(state.owner()),
                 "%uuid%", GardenOwners.playerOf(state.owner()).toString(), "%plot%", plot};
         Overgrowth.Settings settings = config.clearing();
-        for (String command : settings.rewardCommands()) {
-            String line = Messages.fill(command, placeholders);
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), line.startsWith("/") ? line.substring(1) : line);
-        }
+        RewardCommands.run(GardenOwners.playerOf(state.owner()), GardenOwners.nameOf(state.owner()),
+                RewardCommands.Kind.CLEARING, plot, Messages.fillAll(settings.rewardCommands(), placeholders));
         if (owner == null) {
             return;
         }

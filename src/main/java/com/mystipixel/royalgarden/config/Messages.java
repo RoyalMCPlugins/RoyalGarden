@@ -7,6 +7,7 @@ import org.bukkit.entity.Player;
 
 import java.io.File;
 import java.util.logging.Logger;
+import java.util.List;
 
 /**
  * Every line a player can read, from {@code messages.yml}, using {@code &} and {@code &#rrggbb} colours
@@ -48,6 +49,10 @@ public final class Messages extends YamlFile {
             return;
         }
         to.sendActionBar(Text.color(text));
+    }
+
+    public static List<String> fillAll(List<String> texts, String... placeholders) {
+        return texts.stream().map(text -> fill(text, placeholders)).toList();
     }
 
     /** Odd trailing arguments are ignored. */

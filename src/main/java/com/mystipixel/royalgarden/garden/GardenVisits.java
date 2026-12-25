@@ -5,13 +5,19 @@ import com.mystipixel.royalgarden.config.GardenConfig;
 import com.mystipixel.royalgarden.config.Messages;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
 /**
@@ -21,7 +27,7 @@ import java.util.function.Supplier;
  */
 public final class GardenVisits {
 
-    /** Who may visit a Garden. {@code COOP}: members of the coop profile it is on. */
+    /** Who may visit a Garden besides its friends. {@code COOP}: members of the coop profile it is on. */
     public enum Access {
         PRIVATE, COOP, PUBLIC;
 
@@ -48,10 +54,15 @@ public final class GardenVisits {
     private final Messages messages;
     private final GardenWorlds worlds;
     private final Supplier<Location> elsewhere;
+    private final Executor mainThread;
+    // whose friend is being looked up
+    private final Set<UUID> looking = new HashSet<>();
     // visitor -> the Garden /garden visit took them to
     private final Map<UUID, UUID> guests = new HashMap<>();
 
-    public GardenVisits(GardenConfig config, Messages messages, GardenWorlds worlds, Supplier<Location> elsewhere) {
+    public GardenVisits(GardenConfig config, Messages messages, GardenWorlds worlds, Supplier<Location> elsewhere,
+                        Executor mainThread) {
+        this.mainThread = mainThread;
         this.config = config;
         this.messages = messages;
         this.worlds = worlds;
@@ -76,13 +87,19 @@ public final class GardenVisits {
     }
 
     private boolean admits(UUID garden, Player visitor) {
+        if (worlds.state(garden).friends().containsKey(visitor.getUniqueId())) {
+            return true;
+        }
         UUID own = GardenOwners.of(visitor);
         UUID profile = own == null ? null : GardenOwners.profileOf(own);
         return access(garden).admits(profile != null && profile.equals(GardenOwners.profileOf(garden)));
     }
 
-    /** {@code /garden access [private|coop|public]}; with no argument it says who may visit now. */
-    public void access(Player owner, String typed) {
+    /**
+     * {@code /garden access [private|coop|public | add|remove <player> | list]}; with no argument it says who
+     * may visit now.
+     */
+    public void access(Player owner, String typed, String name) {
         if (!enabled()) {
             messages.send(owner, "visiting-off");
             return;
@@ -93,7 +110,26 @@ public final class GardenVisits {
         }
         if (typed == null) {
             messages.send(owner, "visiting-access", "%access%", name(access(garden)));
+            if (!friends(garden).isEmpty()) {
+                listFriends(owner, garden);
+            }
             return;
+        }
+        switch (typed.toLowerCase(Locale.ROOT)) {
+            case "add" -> {
+                addFriend(owner, garden, name);
+                return;
+            }
+            case "remove" -> {
+                removeFriend(owner, garden, name);
+                return;
+            }
+            case "list" -> {
+                listFriends(owner, garden);
+                return;
+            }
+            default -> {
+            }
         }
         Access wanted = Access.parse(typed);
         if (wanted == null) {
@@ -109,6 +145,106 @@ public final class GardenVisits {
         worlds.saveLater(state);
         messages.send(owner, "visiting-access-set", "%access%", name(wanted));
         recheck(garden);
+    }
+
+    /** Names on a Garden's friends list, in the order they were added. */
+    public List<String> friends(UUID garden) {
+        return List.copyOf(worlds.state(garden).friends().values());
+    }
+
+    private void listFriends(Player owner, UUID garden) {
+        List<String> names = friends(garden);
+        messages.send(owner, names.isEmpty() ? "visiting-friends-none" : "visiting-friends",
+                "%count%", String.valueOf(names.size()), "%friends%", String.join(", ", names));
+    }
+
+    // Anyone who has played here can be added, online or not.
+    private void addFriend(Player owner, UUID garden, String typed) {
+        if (editable(owner, garden, typed) == null) {
+            return;
+        }
+        OfflinePlayer known = Bukkit.getOfflinePlayerIfCached(typed);
+        if (known != null) {
+            addFriend(owner, garden, typed, known);
+            return;
+        }
+        // the server only remembers recent names; asking for an older one blocks, so not on this thread
+        if (!looking.add(owner.getUniqueId())) {
+            return;
+        }
+        CompletableFuture.supplyAsync(() -> {
+            OfflinePlayer found = Bukkit.getOfflinePlayer(typed);
+            return found.hasPlayedBefore() ? found : null;
+        }).whenCompleteAsync((found, failure) -> {
+            looking.remove(owner.getUniqueId());
+            if (!garden.equals(GardenOwners.of(owner))) {
+                return;                                // left, or switched to another profile
+            }
+            if (found == null) {
+                messages.send(owner, "visiting-friend-unknown", "%player%", typed);
+            } else {
+                addFriend(owner, garden, typed, found);
+            }
+        }, mainThread);
+    }
+
+    private void addFriend(Player owner, UUID garden, String typed, OfflinePlayer friend) {
+        GardenState state = editable(owner, garden, typed);
+        if (state == null) {
+            return;
+        }
+        UUID id = friend.getUniqueId();
+        String name = friend.getName() == null ? typed : friend.getName();
+        if (id.equals(owner.getUniqueId())) {
+            messages.send(owner, "visiting-friend-self");
+            return;
+        }
+        if (state.friends().containsKey(id)) {
+            messages.send(owner, "visiting-friend-already", "%player%", name);
+            return;
+        }
+        int most = config.maxFriends();
+        if (most > 0 && state.friends().size() >= most) {
+            messages.send(owner, "visiting-friends-full", "%max%", String.valueOf(most));
+            return;
+        }
+        state.friends().put(id, name);
+        worlds.saveLater(state);
+        messages.send(owner, "visiting-friend-added", "%player%", name);
+    }
+
+    private void removeFriend(Player owner, UUID garden, String typed) {
+        GardenState state = editable(owner, garden, typed);
+        if (state == null) {
+            return;
+        }
+        OfflinePlayer known = Bukkit.getOfflinePlayerIfCached(typed);
+        UUID id = known != null && state.friends().containsKey(known.getUniqueId()) ? known.getUniqueId() : null;
+        if (id == null) {                              // they changed their name since
+            for (Map.Entry<UUID, String> friend : state.friends().entrySet()) {
+                if (friend.getValue().equalsIgnoreCase(typed)) {
+                    id = friend.getKey();
+                }
+            }
+        }
+        if (id == null) {
+            messages.send(owner, "visiting-friend-not-listed", "%player%", typed);
+            return;
+        }
+        String name = state.friends().remove(id);
+        worlds.saveLater(state);
+        messages.send(owner, "visiting-friend-removed", "%player%", name);
+        recheck(garden);
+    }
+
+    // null, having said why, when the list can't be changed
+    private GardenState editable(Player owner, UUID garden, String typed) {
+        GardenState state = worlds.state(garden);
+        if (typed == null || state.readOnly()) {
+            messages.send(owner, typed == null ? "visiting-access-usage" : "garden-unreadable");
+            return null;
+        }
+        return state;
     }
 
     /** {@code /garden visit <player>}: the Garden of the profile that player is on now. */

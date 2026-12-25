@@ -119,6 +119,9 @@ visiting:
   default-access: private
   # Most visitors in one Garden at once. 0 = no limit.
   max-visitors: 10
+  # Most friends one Garden can have (/garden access add <player>). Friends may
+  # visit whatever the access is set to. 0 = no limit.
+  max-friends: 50
 
 # What stands on the centre plot. The default is the bundled barn, farmbarn.schem,
 # which is written to this folder the first time it is needed. Blank = the plain
@@ -337,6 +340,18 @@ menu:
       lore:
         - "&7Your lifetime harvest per crop,"
         - "&7and the tiers it has earned."
+        - ""
+        - "&eClick to view."
+    # Opens the farming contests. Only shown with RoyalContests installed, to
+    # players who may use /contests. enabled: false = never.
+    contests:
+      enabled: true
+      column: 2
+      material: gold_ingot
+      name: "&6Farming Contests"
+      lore:
+        - "&7The running contest, the next"
+        - "&7ones and your medals."
         - ""
         - "&eClick to view."
     # Opens the Crop Upgrades page (upgrades.yml).

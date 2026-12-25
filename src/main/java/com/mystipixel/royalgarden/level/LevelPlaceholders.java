@@ -15,8 +15,7 @@ import java.util.Locale;
  *   %royalgarden_max_level%    the highest level levels.yml defines
  * </pre>
  *
- * <p>Offline players read {@code 0}: Garden state stays cached once read, so a leaderboard would
- * otherwise load every Garden into memory.
+ * <p>Offline players are read from their Garden's file without loading it; {@code 0} if they have no Garden.
  */
 public final class LevelPlaceholders {
 
@@ -32,7 +31,7 @@ public final class LevelPlaceholders {
         switch (params) {
             case "level": {
                 if (!player.isOnline()) {
-                    return "0";
+                    return String.valueOf(levels.savedLevel(GardenOwners.peek(player)));
                 }
                 if (levels.config().isUsable() && !levels.config().enabled()) {
                     return String.valueOf(levels.config().maxLevel());
@@ -41,7 +40,10 @@ public final class LevelPlaceholders {
                 return state != null ? String.valueOf(levels.levelOf(state)) : "0";
             }
             case "xp": {
-                GardenState state = player.isOnline() ? levels.peekState(GardenOwners.peek(player)) : null;
+                if (!player.isOnline()) {
+                    return String.valueOf(levels.savedXp(GardenOwners.peek(player)));
+                }
+                GardenState state = levels.peekState(GardenOwners.peek(player));
                 return state != null ? String.valueOf(state.xp()) : "0";
             }
             case "max_level":

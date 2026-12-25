@@ -3,6 +3,7 @@ package com.mystipixel.royalgarden.milestone;
 import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -135,10 +136,8 @@ public final class MilestoneService {
             commands.addAll(layer.getStringList("by-tier." + tier + ".commands"));
             lines.addAll(layer.getStringList("by-tier." + tier + ".messages"));
         }
-        for (String command : commands) {
-            String filled = Messages.fill(command, withPlayer);
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), filled.startsWith("/") ? filled.substring(1) : filled);
-        }
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.MILESTONE,
+                crop.id() + " tier " + tier, Messages.fillAll(commands, withPlayer));
         for (String line : lines) {
             player.sendMessage(Text.color(Messages.fill(line, withPlayer)));
         }

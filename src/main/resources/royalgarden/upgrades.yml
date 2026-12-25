@@ -13,6 +13,8 @@ apply-in: own-garden
 
 # Cost: one entry per level, in any currency from RoyalSkyblock's `currencies:`.
 # Copper must be added there to be spent (see examples/RoyalSkyblock/).
+# With RoyalContests, a level can cost its medals instead: `2 gold_medals`,
+# `5 silver_medals` or `10 bronze_medals`. Without it such a level is not for sale.
 # The number of entries is the number of levels.
 costs:
   - 5 copper

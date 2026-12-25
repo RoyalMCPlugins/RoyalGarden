@@ -307,6 +307,11 @@ public final class GardenConfig extends YamlFile {
         return yaml().getInt("visiting.max-visitors", 10);
     }
 
+    /** Friends one Garden can have on its list; 0 for no limit. */
+    public int maxFriends() {
+        return yaml().getInt("visiting.max-friends", 50);
+    }
+
     /** Whether every Garden is copied before the one-time move to a Garden per profile. */
     public boolean backupBeforeMove() {
         return yaml().getBoolean("profiles.backup-before-move", true);

@@ -27,11 +27,13 @@ import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.garden.PresetLibrary;
 import com.mystipixel.royalgarden.garden.PresetService;
 import com.mystipixel.royalgarden.garden.Purchases;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.Sam;
 import com.mystipixel.royalgarden.garden.UnlockService;
 import com.mystipixel.royalgarden.garden.VisitorProtection;
 import com.mystipixel.royalgarden.garden.YamlWriter;
 import com.mystipixel.royalgarden.hooks.BazaarHook;
+import com.mystipixel.royalgarden.hooks.ContestsHook;
 import com.mystipixel.royalgarden.hooks.EconGuardHook;
 import com.mystipixel.royalgarden.hooks.RoyalGardenExpansion;
 import com.mystipixel.royalgarden.hooks.RoyalMayorsHook;
@@ -437,10 +439,16 @@ public final class RoyalGardenExtension extends Extension {
         owners.activate();
         Bukkit.getPluginManager().registerEvents(owners, getPlugin());
 
-        Purchases purchases = new Purchases(currency, host::purseBalance, new EconGuardHook(getLogger()));
+        EconGuardHook econGuard = new EconGuardHook(getLogger());
+        ContestsHook contests = new ContestsHook(getLogger(), (player, command) ->
+                com.mystipixel.royalskyblock.listener.CommandGateListener.refuse(host, player, command));
+        Purchases purchases = new Purchases(currency, host::purseBalance, econGuard, contests, messages, getLogger());
+        RewardCommands.configure(player -> balance(host, player), econGuard,
+                task -> Bukkit.getScheduler().runTask(getPlugin(), task));
         UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
         PresetService presetService = new PresetService(config, messages, purchases, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
+        menu.setContests(contests);
         GardenTriggers.register(getLogger());
         this.sam = new Sam(getPlugin(), config, menu);
         this.protection = new GardenProtection(gardens, config, messages);
@@ -572,7 +580,8 @@ public final class RoyalGardenExtension extends Extension {
         pestHolders.register();
         schedulePests();
 
-        this.visits = new GardenVisits(config, messages, gardens, () -> evacuationPoint(host));
+        this.visits = new GardenVisits(config, messages, gardens, () -> evacuationPoint(host),
+                task -> Bukkit.getScheduler().runTask(getPlugin(), task));
         followOwners(host, data, presetService, levels, milestones);
         openGardens();
 
@@ -621,6 +630,16 @@ public final class RoyalGardenExtension extends Extension {
         getLogger().info("Ready: /" + gardenCommand.getName() + ", /" + deskCommand.getName()
                 + ", Sam at the desk, " + GardenLayout.grid() + "×" + GardenLayout.grid()
                 + " plots of " + GardenLayout.plotSize() + ".");
+    }
+
+    // NaN when it can't be told
+    private static double balance(RoyalSkyblockPlugin host, org.bukkit.OfflinePlayer player) {
+        try {
+            return host.vault().isReady() ? host.vault().balance(player) : Double.NaN;
+        } catch (LinkageError olderHost) {             // 2026.52 can only tell for online players
+            return player instanceof org.bukkit.entity.Player online ? host.purseBalance(online)
+                    : player.getPlayer() != null ? host.purseBalance(player.getPlayer()) : Double.NaN;
+        }
     }
 
     // RoyalSkyblock's profile manager, or null while the host has none

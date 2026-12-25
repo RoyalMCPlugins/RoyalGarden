@@ -4,7 +4,9 @@ import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.GardenState;
+import com.mystipixel.royalgarden.garden.GardenStore;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
@@ -46,10 +48,26 @@ public final class GardenLevels {
     }
 
     public int levelOf(GardenState state) {
+        return levelOf(state.xp(), state.levelPaid());
+    }
+
+    private int levelOf(long xp, int levelPaid) {
         if (!config.isUsable()) {
-            return Math.max(1, state.levelPaid());     // levels.yml is broken: what they are known to have reached
+            return Math.max(1, levelPaid);             // levels.yml is broken: what they are known to have reached
         }
-        return config.enabled() ? config.levelOf(state.xp()) : config.maxLevel();
+        return config.enabled() ? config.levelOf(xp) : config.maxLevel();
+    }
+
+    /** For placeholders of offline players, from any thread: 0 for a player without a Garden. */
+    public int savedLevel(UUID owner) {
+        GardenStore.Summary saved = gardens.summary(owner);
+        return saved == null ? 0 : levelOf(saved.xp(), saved.levelPaid());
+    }
+
+    /** As {@link #savedLevel}. */
+    public long savedXp(UUID owner) {
+        GardenStore.Summary saved = gardens.summary(owner);
+        return saved == null ? 0 : saved.xp();
     }
 
     /** For placeholders: see {@link GardenWorlds#peekState}. Null while not loaded. */
@@ -158,10 +176,8 @@ public final class GardenLevels {
             commands.addAll(rewards.getStringList("by-level." + level + ".commands"));
             lines.addAll(rewards.getStringList("by-level." + level + ".messages"));
         }
-        for (String command : commands) {
-            String filled = Messages.fill(command, placeholders);
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), filled.startsWith("/") ? filled.substring(1) : filled);
-        }
+        RewardCommands.run(playerId, GardenOwners.nameOf(owner), RewardCommands.Kind.LEVEL, "level " + level,
+                Messages.fillAll(commands, placeholders));
         if (online != null) {
             for (String line : lines) {
                 online.sendMessage(Text.color(Messages.fill(line, placeholders)));

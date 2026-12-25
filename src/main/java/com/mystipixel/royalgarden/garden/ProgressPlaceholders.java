@@ -31,7 +31,8 @@ public final class ProgressPlaceholders {
         UUID garden = GardenOwners.peek(player);
         switch (params) {
             case "plots_unlocked": {
-                return garden == null ? "0" : String.valueOf(gardens.peekPlots(garden));
+                GardenStore.Summary saved = garden == null ? null : gardens.summary(garden);
+                return saved == null ? "0" : String.valueOf(saved.plots());
             }
             case "milestones_harvested": {
                 long sum = 0;

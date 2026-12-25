@@ -4,6 +4,7 @@ import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.items.Items;
 import com.willfp.eco.core.items.TestableItem;
@@ -397,9 +398,10 @@ public final class VisitorService {
         if (!config.copperEnabled() || amount <= 0) {
             return;
         }
-        dispatch(Messages.fill(config.copperCommand(), "%player%", player.getName(),
-                "%uuid%", player.getUniqueId().toString(), "%amount%", String.valueOf(amount),
-                "%currency%", config.copperCurrency()));
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.COPPER, null,
+                Messages.fillAll(List.of(config.copperCommand()), "%player%", player.getName(),
+                        "%uuid%", player.getUniqueId().toString(), "%amount%", String.valueOf(amount),
+                        "%currency%", config.copperCurrency()));
     }
 
     private void runRewards(Player player, Offer offer, VisitorStore.Data data, String[] placeholders) {
@@ -419,9 +421,8 @@ public final class VisitorService {
             add(rarity == null ? null : rarity.rewards(), commands, lines);
             add(type.rewards(), commands, lines);
         }
-        for (String command : commands) {
-            dispatch(Messages.fill(command, placeholders));
-        }
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.VISITOR, offer.visitor(),
+                Messages.fillAll(commands, placeholders));
         for (String line : lines) {
             player.sendMessage(Text.color(Messages.fill(line, placeholders)));
         }
@@ -432,13 +433,6 @@ public final class VisitorService {
             commands.addAll(layer.getStringList("commands"));
             lines.addAll(layer.getStringList("messages"));
         }
-    }
-
-    private static void dispatch(String command) {
-        if (command == null || command.isBlank()) {
-            return;
-        }
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.startsWith("/") ? command.substring(1) : command);
     }
 
     private static void playSound(Player player, String sound) {

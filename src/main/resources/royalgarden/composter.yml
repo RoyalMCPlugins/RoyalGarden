@@ -86,7 +86,8 @@ rewards:
     commands: []
     messages: []
 
-# One entry per level in `costs` (any currency from RoyalSkyblock's
+# One entry per level in `costs` (RoyalContests medals too, e.g. `5 silver_medals`,
+# or any currency from RoyalSkyblock's
 # `currencies:`; Copper must be added there, see examples/RoyalSkyblock/).
 # `per-level` is what one level adds:
 #   speed           +% speed      (100 = twice as fast)

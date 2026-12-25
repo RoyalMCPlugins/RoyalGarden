@@ -8,6 +8,7 @@ import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.gui.menu.Menu;
 import com.willfp.eco.core.gui.menu.MenuBuilder;
 import com.willfp.eco.core.gui.slot.Slot;
+import com.willfp.eco.util.MenuUtils;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -53,8 +54,11 @@ public final class UpgradeMenu {
             builder.setSlot(row, column, Slot.builder((viewer, current) -> icon(viewer, crop))
                     .onLeftClick((event, slot, clicked) -> {
                         Player who = (Player) event.getWhoClicked();
-                        upgrades.buy(who, crop);
-                        clicked.refresh(who);
+                        upgrades.buy(who, crop, () -> {
+                            if (MenuUtils.getOpenMenu(who) == clicked) {
+                                clicked.refresh(who);
+                            }
+                        });
                     })
                     .build());
             used[row][column] = true;

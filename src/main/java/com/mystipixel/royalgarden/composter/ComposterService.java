@@ -7,6 +7,7 @@ import com.mystipixel.royalgarden.composter.ComposterMath.Status;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.Tiers;
 import com.mystipixel.royalgarden.visitor.VisitorService;
@@ -283,15 +284,14 @@ public final class ComposterService {
         }
         String[] placeholders = append(placeholders(owner), "%amount%", String.format("%,d", amount),
                 "%amount_raw%", String.valueOf(amount));
-        for (String command : config.outputCommands()) {
-            dispatch(Messages.fill(command, placeholders));
-        }
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.COMPOSTER, "collect",
+                Messages.fillAll(config.outputCommands(), placeholders));
         long gardenXp = Math.round(config.gardenXpPerCompost() * amount);
         if (gardenXp > 0) {
             xp.give(owner, gardenXp);
         }
         runRewards(player, config.rewards() == null ? null : config.rewards().getConfigurationSection("collect"),
-                placeholders);
+                "collect", placeholders);
         messages.send(player, amount < stored ? "composter-collected-some" : "composter-collected", placeholders);
         sound(player, config.collectSound());
         return true;
@@ -335,47 +335,58 @@ public final class ComposterService {
 
     public String display(Cost cost) {
         return cost == null ? messages.raw("composter-upgrade-maxed")
-                : com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost) ? messages.raw("cost-unavailable")
+                : !currency.isForSale(cost) ? messages.raw("cost-unavailable")
                 : cost.isFree() ? messages.raw("cost-free") : currency.format(cost);
     }
 
-    /** Charge, then save, then refund if the save failed. */
-    public boolean buy(Player player, Upgrade upgrade) {
+    /** @param done run once it went through, which with medals is a moment later */
+    public void buy(Player player, Upgrade upgrade, Runnable done) {
         UUID owner = GardenOwners.ofOrTell(player);
-        if (owner == null) {
-            return false;
+        if (owner == null || !usable(player)) {
+            return;
         }
-        if (!usable(player)) {
+        Cost cost = nextCost(store.get(owner), upgrade);
+        if (cost == null) {
+            messages.send(player, "composter-upgrade-maxed-message", upgradePlaceholders(owner, upgrade));
+            return;
+        }
+        if (!currency.isForSale(cost)) {
+            currency.refuse(player, cost);
+            return;
+        }
+        currency.pay(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(), payment -> {
+            switch (payment) {
+                case SHORT -> messages.send(player, "composter-upgrade-cannot-afford",
+                        upgradePlaceholders(owner, upgrade));
+                case FAILED -> messages.send(player, "payment-failed");
+                case PAID -> {
+                    if (bought(player, owner, upgrade, cost)) {
+                        done.run();
+                    }
+                }
+            }
+        });
+    }
+
+    // Save, or refund if that failed.
+    private boolean bought(Player player, UUID owner, Upgrade upgrade, Cost cost) {
+        // paying can take a moment, and anything may have changed meanwhile
+        if (!owner.equals(GardenOwners.of(player)) || !config.enabled() || store.readOnly(owner)
+                || !cost.equals(nextCost(store.get(owner), upgrade))) {
+            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(),
+                    () -> messages.send(player, "payment-refunded"));
             return false;
         }
         // Catch up at the old speed and cost before the new level changes them.
         update(owner);
         ComposterStore.Data data = store.get(owner);
-        Cost cost = nextCost(data, upgrade);
-        String[] before = upgradePlaceholders(owner, upgrade);
-        if (cost == null) {
-            messages.send(player, "composter-upgrade-maxed-message", before);
-            return false;
-        }
-        if (com.mystipixel.royalgarden.config.GardenConfig.isUnavailable(cost)) {
-            messages.send(player, "not-for-sale");
-            return false;
-        }
-        if (!currency.canAfford(player, cost)) {
-            messages.send(player, "composter-upgrade-cannot-afford", before);
-            return false;
-        }
-        if (!currency.charge(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key())) {
-            messages.send(player, "payment-failed");
-            return false;
-        }
         int was = data.level(upgrade.key());
         int reached = level(data, upgrade) + 1;
         data.setLevel(upgrade.key(), reached);
         if (!store.save(owner)) {
             data.setLevel(upgrade.key(), was);
-            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key());
-            messages.send(player, "payment-refunded");
+            currency.refund(player, cost, Purchases.Kind.COMPOSTER_UPGRADE, upgrade.key(),
+                    () -> messages.send(player, "payment-refunded"));
             return false;
         }
         String[] after = append(upgradePlaceholders(owner, upgrade), "%cost%", display(cost));
@@ -383,7 +394,8 @@ public final class ComposterService {
         sound(player, config.upgradeSound());
         xp.give(owner, config.upgradeGardenXp(reached));
         ConfigurationSection rewards = config.rewards();
-        runRewards(player, rewards == null ? null : rewards.getConfigurationSection("upgrade"), after);
+        runRewards(player, rewards == null ? null : rewards.getConfigurationSection("upgrade"),
+                upgrade.key() + " level " + reached, after);
         return true;
     }
 
@@ -410,23 +422,15 @@ public final class ComposterService {
         store.reset(owner);
     }
 
-    private void runRewards(Player player, ConfigurationSection layer, String[] placeholders) {
+    private void runRewards(Player player, ConfigurationSection layer, String item, String[] placeholders) {
         if (layer == null) {
             return;
         }
-        for (String command : layer.getStringList("commands")) {
-            dispatch(Messages.fill(command, placeholders));
-        }
+        RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.COMPOSTER, item,
+                Messages.fillAll(layer.getStringList("commands"), placeholders));
         for (String line : layer.getStringList("messages")) {
             player.sendMessage(Text.color(Messages.fill(line, placeholders)));
         }
-    }
-
-    private static void dispatch(String command) {
-        if (command == null || command.isBlank()) {
-            return;
-        }
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.startsWith("/") ? command.substring(1) : command);
     }
 
     private static void sound(Player player, String sound) {

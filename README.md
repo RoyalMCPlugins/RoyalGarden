@@ -160,7 +160,17 @@ reloaded with `/garden reload` (or RoyalSkyblock's own reload):
 Costs use RoyalSkyblock's own `currencies:` (Vault coins, EcoBits gems, any placeholder + command
 currency), written as `5000 coins`. With [EconGuard](https://github.com/RoyalMCPlugins/EconGuard) installed,
 the coins spent on plots, presets, crop and Composter upgrades, sprays and traps show up in its ledger under
-the `garden` source, and so do refunds. It is optional and there is nothing to enable. Requirements are PlaceholderAPI placeholders with a minimum.
+the `garden` source, and so do refunds. Coins paid by reward commands are there too, as `level-reward`,
+`milestone-reward`, `visitor-reward`, `pest-reward`, `composter-reward`, `plot-reward`, `clearing-reward`,
+`upgrade-reward`, and `copper` where `copper.give-command` pays coins: the amount is what the player's balance gained while the commands ran, so a command that pays
+later is not seen. It is optional and there is nothing to enable.
+
+With [RoyalContests](https://github.com/RoyalMCPlugins/RoyalContests) installed, the desk has a **Farming Contests**
+button (`menu.items.contests` in `config.yml`), and crop and Composter upgrades can cost its medals: `2 gold_medals`,
+`5 silver_medals` or `10 bronze_medals` in their `costs`. Without it, or with a version whose medals can't be
+spent, those levels are not for sale. Medals don't work for plots, presets, sprays and traps.
+
+Requirements are PlaceholderAPI placeholders with a minimum.
 Rewards are console commands and messages.
 
 **Buying plots** resolves each setting from the most specific layer: `unlock.by-plot.<A1…E5>`, then
@@ -171,8 +181,8 @@ Rewards from every matching layer are all given.
 
 **Presets for players:** capture a plot with `/garden capture <id>`, then set `selectable: true` on its
 entry in `presets.yml`. Players right-click a plot at the desk to choose one; it costs what the entry
-says, has a per-plot cooldown and needs a confirming second click. By default crops paste at age 0
-and melons/pumpkins are never pasted, so a preset is a planted farm rather than a free harvest.
+says, has a per-plot cooldown and needs a confirming second click. By default a preset lays out the farm
+without its crops, so it is never a free harvest; `presets.paste-crops` in `config.yml` pastes them too.
 
 ### One Garden per profile
 
@@ -302,7 +312,7 @@ run `/garden level <player>` and `/garden xp <player> give|take|set <amount>` (`
 nothing). XP is saved with the Garden, so `/garden reset` clears it too.
 
 Placeholders: `%royalgarden_level%`, `%royalgarden_xp%` and `%royalgarden_max_level%` — plain numbers,
-so gear and conditions can scale with them. Offline players read `0`.
+so gear and conditions can scale with them. They also work for offline players; `0` is no Garden yet.
 
 The console can also run `/garden xp`, `level`, `milestone`, `visitor`, `upgrade`, `composter`, `reset`, `unlock`, `lock`,
 `info` and `reload`.
@@ -416,7 +426,7 @@ grows crops when used on them — set `output.item: ecoitems:compost`), runs `ou
 `garden-xp.per-compost` and `rewards.collect`. What does not fit in the inventory stays in the
 Composter.
 
-**Upgrades** are bought in the menu with any host currency (Copper by default): `speed` (+% speed),
+**Upgrades** are bought in the menu with any host currency (Copper by default) or RoyalContests medals: `speed` (+% speed),
 `multi-drop` (+% chance of a bonus Compost that uses nothing), `matter-cap` and `fuel-cap` (more
 storage) and `cost-reduction` (-% matter and fuel per Compost). Each has its own `costs` (one per
 level), `per-level` and icons. They are properties of the machine rather than player buffs, so they
@@ -489,7 +499,8 @@ it too.
 
 With `visiting.enabled: true` in `config.yml`, players run `/garden visit <player>` to look around the Garden of
 an online player, and `/garden access private|coop|public` to choose who may visit theirs (`coop`: members of the
-coop profile it is on). Gardens whose owner has not chosen use `visiting.default-access`, which ships as
+coop profile it is on). `/garden access add <player>` and `remove <player>` keep a list of friends who may visit
+whatever that is set to; `/garden access list` shows it. Each Garden has its own list, up to `visiting.max-friends`. Gardens whose owner has not chosen use `visiting.default-access`, which ships as
 `private`. Visitors cannot build, take, drop or use anything, and are sent away when the owner leaves, switches
 profile or closes the Garden. `visiting.max-visitors` caps how many fit.
 

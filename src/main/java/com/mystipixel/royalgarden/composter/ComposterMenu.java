@@ -9,6 +9,7 @@ import com.willfp.eco.core.gui.menu.Menu;
 import com.willfp.eco.core.gui.menu.MenuBuilder;
 import com.willfp.eco.core.gui.slot.Slot;
 import com.willfp.eco.core.gui.slot.SlotBuilder;
+import com.willfp.eco.util.MenuUtils;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -91,7 +92,11 @@ public final class ComposterMenu {
             }
             builder.setSlot(row, col, Slot.builder((viewer, current) -> upgradeIcon(viewer, upgrade))
                     .onLeftClick((event, s, clicked) -> act(event.getWhoClicked(), clicked,
-                            who -> composter.buy(who, upgrade)))
+                            who -> composter.buy(who, upgrade, () -> {
+                                if (MenuUtils.getOpenMenu(who) == clicked) {
+                                    clicked.refresh(who);
+                                }
+                            })))
                     .build());
             used[row][col] = true;
         }

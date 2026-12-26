@@ -28,6 +28,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.random.RandomGenerator;
 
@@ -56,6 +57,7 @@ public final class VisitorService {
     private final Messages messages;
     private final Logger logger;
     private ItemMoves moves = ItemMoves.withHost();
+    private boolean stopped;
     private Served served = (player, owner, visitor, count) -> GardenTriggers.visitorServed(player, owner, visitor, count);
     private ToIntFunction<UUID> level = owner -> 1;
     private XpSink xp = (owner, amount) -> { };
@@ -308,6 +310,7 @@ public final class VisitorService {
 
     /** Everyone online is about to be away, so their downtime counts as offline. */
     public void shutdown() {
+        stopped = true;
         long now = System.currentTimeMillis();
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID owner = GardenOwners.of(player);
@@ -440,12 +443,13 @@ public final class VisitorService {
         moves.save(player.getUniqueId()).thenAccept(saved -> {
             data.saving--;
             // someone who left meanwhile is paid when they are back
-            if (saved && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner) && store.mayPay(owner)
-                    && store.get(owner) == data) {
+            if (saved && !stopped && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner)
+                    && store.mayPay(owner) && store.get(owner) == data) {
                 ids.forEach(id -> finish(player, owner, data, id));
             }
         }).exceptionally(failed -> {
-            logger.log(java.util.logging.Level.SEVERE, "A visitor's pay to " + player.getName() + " ended in an error", failed);
+            logger.log(Level.SEVERE,
+                    "A visitor's pay to " + player.getName() + " ended in an error", failed);
             return null;
         });
     }

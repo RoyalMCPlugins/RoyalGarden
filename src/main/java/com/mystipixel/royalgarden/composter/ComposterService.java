@@ -30,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -53,6 +54,7 @@ public final class ComposterService {
     private final Logger logger;
     private XpSink xp = (owner, amount) -> { };
     private ItemMoves moves = ItemMoves.withHost();
+    private boolean stopped;
 
     public ComposterService(ComposterConfig config, ComposterStore store, Messages messages, Purchases currency,
                             Logger logger) {
@@ -203,12 +205,13 @@ public final class ComposterService {
         moves.save(player.getUniqueId()).thenAccept(saved -> {
             data.saving--;
             // someone who left meanwhile gets the rest when they are back
-            if (saved && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner) && store.mayPay(owner)
-                    && store.get(owner) == data) {
+            if (saved && !stopped && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner)
+                    && store.mayPay(owner) && store.get(owner) == data) {
                 ids.forEach(id -> finish(player, owner, data, id));
             }
         }).exceptionally(failed -> {
-            logger.log(java.util.logging.Level.SEVERE, "Paying for Compost of " + player.getName() + " ended in an error", failed);
+            logger.log(Level.SEVERE,
+                    "Paying for Compost of " + player.getName() + " ended in an error", failed);
             return null;
         });
     }
@@ -683,6 +686,12 @@ public final class ComposterService {
             return upgrade == null ? null : String.valueOf(level(data, upgrade));
         }
         return null;
+    }
+
+    /** The rest is for whoever loads it next. */
+    public void shutdown() {
+        stopped = true;
+        store.saveAll();
     }
 
     /** The owner left, or switched to another profile: it runs on, and catches up when next touched. */

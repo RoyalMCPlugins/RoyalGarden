@@ -1119,7 +1119,7 @@ public final class RoyalGardenExtension extends Extension {
             composterTicker = null;
         }
         if (composter != null) {
-            composter.store().saveAll();
+            composter.shutdown();
             composter = null;
         }
         if (composterBlock != null) {

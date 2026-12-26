@@ -38,6 +38,7 @@ public final class RewardCommands {
     private static ToDoubleFunction<OfflinePlayer> balance = player -> Double.NaN;
     private static EconGuardHook econGuard;
     private static Consumer<Runnable> nextTick = Runnable::run;
+    private static Consumer<UUID> paid = player -> { };
     private static int commandDepth;
 
     private RewardCommands() {
@@ -49,6 +50,11 @@ public final class RewardCommands {
         econGuard = hook;
         nextTick = later;
         commandDepth = 0;
+    }
+
+    /** Told after commands that may have given the player something, so it is saved with them soon. */
+    public static void onPaid(Consumer<UUID> action) {
+        paid = action;
     }
 
     /** Runs one of this plugin's commands: see {@link #run}. */
@@ -77,6 +83,13 @@ public final class RewardCommands {
             nextTick.accept(() -> measured(player, name, kind, item, held));
         } else {
             measured(player, name, kind, item, commands);
+        }
+        if (kind != Kind.COPPER) {
+            if (commandDepth > 0) {
+                nextTick.accept(() -> paid.accept(player));
+            } else {
+                paid.accept(player);
+            }
         }
     }
 

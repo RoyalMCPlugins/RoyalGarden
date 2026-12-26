@@ -58,6 +58,7 @@ public final class Purchases {
     private final Set<String> warned = new HashSet<>();
     private final ToDoubleFunction<Player> balance;
     private final EconGuardHook econGuard;
+    private Consumer<UUID> taken = player -> { };
 
     /** @param balance the player's coins, as the host's economy has them */
     public Purchases(CurrencyService currency, ToDoubleFunction<Player> balance, EconGuardHook econGuard,
@@ -68,6 +69,11 @@ public final class Purchases {
         this.currency = currency;
         this.balance = balance;
         this.econGuard = econGuard;
+    }
+
+    /** Told after a price was taken by a command, so what it took is saved with the player soon. */
+    public void onTaken(Consumer<UUID> action) {
+        this.taken = action;
     }
 
     /** Whether {@link #pay} can take this cost: its price could be read, and medals need RoyalContests. */
@@ -178,6 +184,9 @@ public final class Purchases {
     public boolean charge(Player player, Cost cost, Kind kind, String item) {
         if (!currency.charge(player, cost)) {
             return false;
+        }
+        if (!cost.isFree() && !currency.isVault(cost.currency())) {
+            taken.accept(player.getUniqueId());        // its command may take XP or items, which are saved with them
         }
         if (reported(cost)) {
             econGuard.report(player, kind.action, cost.amount(), balance(player), false, item);

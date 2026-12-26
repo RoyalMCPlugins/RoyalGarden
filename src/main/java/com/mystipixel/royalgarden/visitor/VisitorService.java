@@ -4,6 +4,7 @@ import com.mystipixel.royalgarden.hooks.GardenTriggers;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.ItemMoves;
 import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.items.Items;
@@ -21,6 +22,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
@@ -42,6 +44,10 @@ public final class VisitorService {
         void give(UUID owner, long amount);
     }
 
+    interface Served {
+        void tell(Player player, UUID owner, String visitor, long count);
+    }
+
     private static final LegacyComponentSerializer LEGACY =
             LegacyComponentSerializer.builder().character('&').hexCharacter('#').hexColors().build();
 
@@ -49,6 +55,8 @@ public final class VisitorService {
     private final VisitorStore store;
     private final Messages messages;
     private final Logger logger;
+    private ItemMoves moves = ItemMoves.withHost();
+    private Served served = (player, owner, visitor, count) -> GardenTriggers.visitorServed(player, owner, visitor, count);
     private ToIntFunction<UUID> level = owner -> 1;
     private XpSink xp = (owner, amount) -> { };
     private Predicate<UUID> hasGarden = owner -> true;
@@ -104,8 +112,17 @@ public final class VisitorService {
         return config.maxQueue(level(owner));
     }
 
+    /** For tests: libreforge can't be loaded there. */
+    void setHost(ItemMoves moves, Served served) {
+        this.moves = moves;
+        this.served = served;
+    }
+
     /** Runs on a timer. */
     public void tickAll() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            settle(player);
+        }
         if (!config.enabled()) {
             return;
         }
@@ -343,19 +360,116 @@ public final class VisitorService {
                     missing));
             return false;
         }
+        if (data.taken().size() >= ItemMoves.MAX_OPEN) {
+            messages.send(player, "storage-busy");
+            return false;
+        }
+        // Save first and take the items only once it is on disk. They pay when the player is saved without the items.
+        long lastArrival = data.lastArrival();
+        List<Offer> queue = data.queue();
+        String move = moves.begin(player.getUniqueId());
+        if (data.queued() >= maxQueue(owner)) {
+            data.setLastArrival(System.currentTimeMillis());      // the clock was stopped; restart it
+        }
+        data.remove(offer.id());
+        if (move != null) {
+            data.taken().put(move, new VisitorStore.Taken(offer, GardenOwners.profileOf(owner)));
+        } else {
+            data.recordServed(offer.visitor(), config.copperEnabled() ? offer.copper() : 0);
+        }
+        if (!store.saveNow(owner)) {
+            data.taken().remove(move);
+            if (move == null) {
+                data.unrecordServed(offer.visitor(), config.copperEnabled() ? offer.copper() : 0);
+            }
+            data.clearQueue();
+            queue.forEach(data::add);
+            data.setLastArrival(lastArrival);
+            messages.send(player, "storage-busy");
+            return false;
+        }
         for (int i = 0; i < lookups.size(); i++) {
             take(player.getInventory(), lookups.get(i), offer.items().get(i).amount());
         }
-
-        boolean wasFull = data.queued() >= maxQueue(owner);
-        data.remove(offer.id());
-        data.recordServed(offer.visitor(), config.copperEnabled() ? offer.copper() : 0);
-        if (wasFull) {
-            data.setLastArrival(System.currentTimeMillis());      // the clock was stopped; restart it
+        if (move != null) {
+            data.begun().add(move);
+            payOnceSaved(player, owner, data);
+        } else {
+            pay(player, owner, data, offer);
+            moves.save(player.getUniqueId());
         }
-        store.save(owner);
-        GardenTriggers.visitorServed(player, owner, offer.visitor(), data.served());
+        changed.accept(owner);
+        return true;
+    }
 
+    /**
+     * Lets visitors pay who got their items, or puts them back in the queue if the player's inventory was not saved
+     * without the items before the server went down.
+     */
+    public void settle(Player player) {
+        UUID owner = GardenOwners.of(player);
+        if (owner == null || store.readOnly(owner) || !store.mayPay(owner)) {
+            return;
+        }
+        VisitorStore.Data data = store.get(owner);
+        for (Map.Entry<String, VisitorStore.Taken> entry : List.copyOf(data.taken().entrySet())) {
+            VisitorStore.Taken taken = entry.getValue();
+            if (data.begun().contains(entry.getKey())) {
+                continue;
+            }
+            switch (moves.check(owner, taken.profile(), entry.getKey())) {
+                case MADE -> finish(player, owner, data, entry.getKey());
+                case NOT_MADE -> {
+                    data.taken().remove(entry.getKey());
+                    data.add(taken.offer());
+                    store.save(owner);
+                    changed.accept(owner);
+                }
+                case UNKNOWN -> {
+                }
+            }
+        }
+        if (!data.begun().isEmpty() && data.saving == 0) {
+            payOnceSaved(player, owner, data);
+        }
+    }
+
+    private void payOnceSaved(Player player, UUID owner, VisitorStore.Data data) {
+        List<String> ids = List.copyOf(data.begun());
+        data.saving++;
+        moves.save(player.getUniqueId()).thenAccept(saved -> {
+            data.saving--;
+            // someone who left meanwhile is paid when they are back
+            if (saved && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner) && store.mayPay(owner)
+                    && store.get(owner) == data) {
+                ids.forEach(id -> finish(player, owner, data, id));
+            }
+        }).exceptionally(failed -> {
+            logger.log(java.util.logging.Level.SEVERE, "A visitor's pay to " + player.getName() + " ended in an error", failed);
+            return null;
+        });
+    }
+
+    private void finish(Player player, UUID owner, VisitorStore.Data data, String id) {
+        VisitorStore.Taken taken = data.taken().remove(id);
+        if (taken == null) {
+            return;
+        }
+        Offer offer = taken.offer();
+        long copper = config.copperEnabled() ? offer.copper() : 0;
+        data.recordServed(offer.visitor(), copper);
+        if (!store.saveNow(owner)) {
+            data.unrecordServed(offer.visitor(), copper);
+            data.taken().put(id, taken);
+            return;
+        }
+        data.begun().remove(id);
+        pay(player, owner, data, offer);
+        changed.accept(owner);
+    }
+
+    private void pay(Player player, UUID owner, VisitorStore.Data data, Offer offer) {
+        served.tell(player, owner, offer.visitor(), data.served());
         String[] placeholders = placeholders(owner, offer);
         payCopper(player, offer.copper());
         if (offer.xp() > 0) {
@@ -364,8 +478,6 @@ public final class VisitorService {
         runRewards(player, offer, data, placeholders);
         messages.send(player, "visitor-accepted", placeholders);
         playSound(player, config.acceptSound());
-        changed.accept(owner);
-        return true;
     }
 
     /** The visitor leaves with nothing. */

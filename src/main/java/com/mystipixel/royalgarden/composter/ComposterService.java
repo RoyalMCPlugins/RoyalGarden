@@ -6,7 +6,9 @@ import com.mystipixel.royalgarden.composter.ComposterMath.Machine;
 import com.mystipixel.royalgarden.composter.ComposterMath.Status;
 import com.mystipixel.royalgarden.config.Durations;
 import com.mystipixel.royalgarden.config.Messages;
+import com.mystipixel.royalgarden.composter.ComposterStore.Move;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.garden.ItemMoves;
 import com.mystipixel.royalgarden.garden.RewardCommands;
 import com.mystipixel.royalgarden.garden.Purchases;
 import com.mystipixel.royalgarden.milestone.Tiers;
@@ -20,6 +22,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +52,7 @@ public final class ComposterService {
     private final Purchases currency;
     private final Logger logger;
     private XpSink xp = (owner, amount) -> { };
+    private ItemMoves moves = ItemMoves.withHost();
 
     public ComposterService(ComposterConfig config, ComposterStore store, Messages messages, Purchases currency,
                             Logger logger) {
@@ -69,6 +73,10 @@ public final class ComposterService {
 
     public void setXp(XpSink xp) {
         this.xp = xp == null ? (owner, amount) -> { } : xp;
+    }
+
+    void setMoves(ItemMoves moves) {
+        this.moves = moves;
     }
 
     public int level(ComposterStore.Data data, Upgrade upgrade) {
@@ -100,6 +108,9 @@ public final class ComposterService {
 
     /** Runs on a timer. */
     public void tickAll() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            settle(player);
+        }
         if (!config.enabled()) {
             return;
         }
@@ -146,6 +157,85 @@ public final class ComposterService {
             messages.send(online, "composter-stopped-" + after.name().toLowerCase(Locale.ROOT).replace('_', '-'),
                     placeholders(owner));
         }
+    }
+
+    /**
+     * Finishes what the player last put in or took out, or undoes it if their inventory was not saved with it before
+     * the server went down.
+     */
+    public void settle(Player player) {
+        UUID owner = GardenOwners.of(player);
+        if (owner == null || store.readOnly(owner) || !store.mayPay(owner)) {
+            return;
+        }
+        ComposterStore.Data data = store.get(owner);
+        for (Map.Entry<String, Move> entry : List.copyOf(data.moves().entrySet())) {
+            Move move = entry.getValue();
+            if (data.begun().contains(entry.getKey())) {
+                continue;
+            }
+            switch (moves.check(owner, move.profile(), entry.getKey())) {
+                case MADE -> finish(player, owner, data, entry.getKey());
+                case NOT_MADE -> {
+                    data.moves().remove(entry.getKey());
+                    switch (move.what()) {
+                        case MATTER -> data.setMatter(data.matter() - move.amount());
+                        case FUEL -> data.setFuel(data.fuel() - move.amount());
+                        case COLLECT -> {
+                            data.setStored(data.stored() + Math.round(move.amount()));
+                            data.setCollected(data.collected() - Math.round(move.amount()));
+                        }
+                    }
+                    store.save(owner);
+                }
+                case UNKNOWN -> {
+                }
+            }
+        }
+        if (!data.begun().isEmpty() && data.saving == 0) {
+            finishOnceSaved(player, owner, data);
+        }
+    }
+
+    private void finishOnceSaved(Player player, UUID owner, ComposterStore.Data data) {
+        List<String> ids = List.copyOf(data.begun());
+        data.saving++;
+        moves.save(player.getUniqueId()).thenAccept(saved -> {
+            data.saving--;
+            // someone who left meanwhile gets the rest when they are back
+            if (saved && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner) && store.mayPay(owner)
+                    && store.get(owner) == data) {
+                ids.forEach(id -> finish(player, owner, data, id));
+            }
+        }).exceptionally(failed -> {
+            logger.log(java.util.logging.Level.SEVERE, "Paying for Compost of " + player.getName() + " ended in an error", failed);
+            return null;
+        });
+    }
+
+    // the items are where they belong, for good
+    private void finish(Player player, UUID owner, ComposterStore.Data data, String id) {
+        Move move = data.moves().remove(id);
+        if (move == null) {
+            return;
+        }
+        if (move.what() != Move.What.COLLECT) {
+            data.begun().remove(id);
+            store.saveLater(owner);
+        } else if (store.save(owner)) {
+            data.begun().remove(id);
+            collected(player, owner, Math.round(move.amount()));
+        } else {
+            data.moves().put(id, move);
+        }
+    }
+
+    private boolean tooManyMoves(Player player, ComposterStore.Data data) {
+        if (data.moves().size() < ItemMoves.MAX_OPEN) {
+            return false;
+        }
+        messages.send(player, "storage-busy");
+        return true;
     }
 
     /**
@@ -199,10 +289,19 @@ public final class ComposterService {
             messages.send(player, anyMatch ? "composter-tank-full" : "composter-nothing-to-insert", "%tank%", name);
             return false;
         }
+        if (tooManyMoves(player, data)) {
+            return false;
+        }
         // Save first and move the items only once it is on disk; a failed save changes nothing.
+        String move = moves.begin(player.getUniqueId());
+        if (move != null) {
+            data.moves().put(move, new Move(kind == Kind.MATTER ? Move.What.MATTER : Move.What.FUEL, added,
+                    GardenOwners.profileOf(owner)));
+        }
         setTank(data, kind, before + added);
         if (!store.save(owner)) {
             setTank(data, kind, before);
+            data.moves().remove(move);
             messages.send(player, "composter-save-failed");
             return false;
         }
@@ -217,10 +316,21 @@ public final class ComposterService {
             }
         }
         inventory.setStorageContents(contents);
+        saveMove(player, owner, data, move);
         messages.send(player, "composter-inserted", append(placeholders(owner), "%tank%", name,
                 "%items%", String.format("%,d", items), "%added%", number(added)));
         sound(player, config.insertSound());
         return true;
+    }
+
+    // right after the items moved
+    private void saveMove(Player player, UUID owner, ComposterStore.Data data, @Nullable String move) {
+        if (move != null) {
+            data.begun().add(move);
+            finishOnceSaved(player, owner, data);
+        } else {
+            moves.save(player.getUniqueId());
+        }
     }
 
     private static void setTank(ComposterStore.Data data, Kind kind, double value) {
@@ -278,10 +388,18 @@ public final class ComposterService {
             messages.send(player, "composter-inventory-full");
             return false;
         }
+        if (tooManyMoves(player, data)) {
+            return false;
+        }
         long collectedBefore = data.collected();
+        String move = output == null ? null : moves.begin(player.getUniqueId());
+        if (move != null) {
+            data.moves().put(move, new Move(Move.What.COLLECT, amount, GardenOwners.profileOf(owner)));
+        }
         data.setStored(stored - amount);
         data.setCollected(collectedBefore + amount);
         if (!store.save(owner)) {
+            data.moves().remove(move);
             data.setStored(stored);
             data.setCollected(collectedBefore);
             messages.send(player, "composter-save-failed");
@@ -290,8 +408,24 @@ public final class ComposterService {
         if (output != null) {
             give(player, output.getItem(), amount);
         }
-        String[] placeholders = append(placeholders(owner), "%amount%", String.format("%,d", amount),
-                "%amount_raw%", String.valueOf(amount));
+        if (move == null) {
+            collected(player, owner, amount);
+        }
+        saveMove(player, owner, data, move);
+        messages.send(player, amount < stored ? "composter-collected-some" : "composter-collected",
+                collectedPlaceholders(owner, amount));
+        sound(player, config.collectSound());
+        return true;
+    }
+
+    private String[] collectedPlaceholders(UUID owner, long amount) {
+        return append(placeholders(owner), "%amount%", String.format("%,d", amount), "%amount_raw%",
+                String.valueOf(amount));
+    }
+
+    // Whatever is paid for it.
+    private void collected(Player player, UUID owner, long amount) {
+        String[] placeholders = collectedPlaceholders(owner, amount);
         RewardCommands.run(player.getUniqueId(), player.getName(), RewardCommands.Kind.COMPOSTER, "collect",
                 Messages.fillAll(config.outputCommands(), placeholders));
         long gardenXp = Math.round(config.gardenXpPerCompost() * amount);
@@ -300,9 +434,6 @@ public final class ComposterService {
         }
         runRewards(player, config.rewards() == null ? null : config.rewards().getConfigurationSection("collect"),
                 "collect", placeholders);
-        messages.send(player, amount < stored ? "composter-collected-some" : "composter-collected", placeholders);
-        sound(player, config.collectSound());
-        return true;
     }
 
     static long space(PlayerInventory inventory, ItemStack item) {

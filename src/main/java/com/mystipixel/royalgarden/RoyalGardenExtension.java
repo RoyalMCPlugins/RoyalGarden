@@ -478,6 +478,9 @@ public final class RoyalGardenExtension extends Extension {
         }
         RewardCommands.configure(player -> balance(host, player), econGuard,
                 task -> Bukkit.getScheduler().runTask(getPlugin(), task));
+        com.mystipixel.royalgarden.garden.ItemMoves moves = com.mystipixel.royalgarden.garden.ItemMoves.withHost();
+        RewardCommands.onPaid(moves::save);
+        purchases.onTaken(moves::save);
         UnlockService unlocks = new UnlockService(config, messages, purchases, gardens, getLogger());
         PresetService presetService = new PresetService(config, messages, purchases, gardens, getLogger());
         this.menu = new GardenMenu(config, messages, gardens, unlocks, presetService);
@@ -826,6 +829,8 @@ public final class RoyalGardenExtension extends Extension {
             visitors.welcome(garden);
             pests.arrived(garden);
             presetService.settle(player, garden);
+            composter.settle(player);
+            visitors.settle(player);
             UpgradeHolders.refresh(player);             // the crop upgrades of the profile they are on now
         });
         owners.onDepart((player, garden) -> {

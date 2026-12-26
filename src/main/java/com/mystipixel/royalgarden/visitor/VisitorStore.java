@@ -9,6 +9,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,15 +26,31 @@ import java.util.logging.Logger;
  */
 public final class VisitorStore {
 
+    /** A visitor who got their items but has not paid yet: see {@link com.mystipixel.royalgarden.garden.ItemMoves}. */
+    record Taken(Offer offer, UUID profile) {
+    }
+
     /** Mutable; save it through {@link #save} after changing it. */
     public static final class Data {
         private final LinkedHashMap<String, Offer> queue = new LinkedHashMap<>();
         private final Map<String, Long> servedBy = new ConcurrentHashMap<>();
+        private final Map<String, Taken> taken = new LinkedHashMap<>();
+        // the ones since this was loaded
+        private final Set<String> begun = new HashSet<>();
+        int saving;
         private long lastArrival;
         private long lastSeen;
         private long served;
         private long refused;
         private long copper;
+
+        Map<String, Taken> taken() {
+            return taken;
+        }
+
+        Set<String> begun() {
+            return begun;
+        }
 
         /** In arrival order. */
         public List<Offer> queue() {
@@ -111,6 +128,12 @@ public final class VisitorStore {
             served++;
             servedBy.merge(visitor, 1L, Long::sum);
             copper += Math.max(0, copperPaid);
+        }
+
+        void unrecordServed(String visitor, long copperPaid) {
+            served--;
+            servedBy.computeIfPresent(visitor, (id, count) -> count <= 1 ? null : count - 1);
+            copper -= Math.max(0, copperPaid);
         }
 
         public void recordRefused() {
@@ -208,27 +231,71 @@ public final class VisitorStore {
         ConfigurationSection queue = yaml.getConfigurationSection("queue");
         if (queue != null) {
             for (String id : queue.getKeys(false)) {
-                ConfigurationSection o = queue.getConfigurationSection(id);
-                if (o == null || o.getString("visitor") == null) {
-                    continue;
+                Offer offer = read(player, id, queue.getConfigurationSection(id));
+                if (offer != null) {
+                    data.add(offer);
                 }
-                List<Offer.Wanted> items = new ArrayList<>();
-                // "amount|item|name": items can hold ':' and '.', which YAML keys cannot.
-                for (String line : o.getStringList("items")) {
-                    String[] parts = line.split("\\|", 3);
-                    try {
-                        items.add(new Offer.Wanted(parts[1], Long.parseLong(parts[0]), parts.length > 2 ? parts[2] : ""));
-                    } catch (RuntimeException malformed) {
-                        logger.warning("Visitors for " + player + ": ignoring malformed item '" + line + "'.");
+            }
+        }
+        ConfigurationSection taken = yaml.getConfigurationSection("taken");
+        if (taken != null) {
+            for (String id : taken.getKeys(false)) {
+                Offer offer = read(player, taken.getString(id + ".id"), taken.getConfigurationSection(id));
+                try {
+                    if (offer != null) {
+                        data.taken.put(id, new Taken(offer, UUID.fromString(taken.getString(id + ".profile"))));
                     }
-                }
-                if (!items.isEmpty()) {
-                    data.add(new Offer(id, o.getString("visitor"), List.copyOf(items), o.getLong("copper"),
-                            o.getLong("xp"), o.getLong("arrived")));
+                } catch (RuntimeException malformed) {
+                    logger.warning("Visitors for " + player + ": ignoring malformed entry '" + id + "'.");
                 }
             }
         }
         return data;
+    }
+
+    private Offer read(UUID player, String id, ConfigurationSection o) {
+        if (id == null || o == null || o.getString("visitor") == null) {
+            return null;
+        }
+        List<Offer.Wanted> items = new ArrayList<>();
+        // "amount|item|name": items can hold ':' and '.', which YAML keys cannot.
+        for (String line : o.getStringList("items")) {
+            String[] parts = line.split("\\|", 3);
+            try {
+                items.add(new Offer.Wanted(parts[1], Long.parseLong(parts[0]), parts.length > 2 ? parts[2] : ""));
+            } catch (RuntimeException malformed) {
+                logger.warning("Visitors for " + player + ": ignoring malformed item '" + line + "'.");
+            }
+        }
+        return items.isEmpty() ? null : new Offer(id, o.getString("visitor"), List.copyOf(items), o.getLong("copper"),
+                o.getLong("xp"), o.getLong("arrived"));
+    }
+
+    private static void write(YamlConfiguration yaml, String path, Offer offer) {
+        yaml.set(path + ".visitor", offer.visitor());
+        yaml.set(path + ".arrived", offer.arrived());
+        yaml.set(path + ".copper", offer.copper());
+        yaml.set(path + ".xp", offer.xp());
+        List<String> items = new ArrayList<>();
+        for (Offer.Wanted wanted : offer.items()) {
+            items.add(wanted.amount() + "|" + wanted.item() + "|" + wanted.name());
+        }
+        yaml.set(path + ".items", items);
+    }
+
+    /** As {@link #save}, for a caller that takes its change back: false if it could not be written. */
+    public boolean saveNow(UUID player) {
+        String contents = snapshot(player);
+        if (contents == null) {
+            return false;
+        }
+        try {
+            records.writeNow(Kind.VISITORS, player, contents);
+            return true;
+        } catch (IOException e) {
+            logger.log(Level.SEVERE, "Could not save visitors for " + player, e);
+            return false;
+        }
     }
 
     /** Written before it returns, as serving a visitor pays out right after. */
@@ -263,17 +330,13 @@ public final class VisitorStore {
         yaml.set("last-arrival", data.lastArrival);
         yaml.set("last-seen", data.lastSeen);
         for (Offer offer : data.queue.values()) {
-            String path = "queue." + offer.id();
-            yaml.set(path + ".visitor", offer.visitor());
-            yaml.set(path + ".arrived", offer.arrived());
-            yaml.set(path + ".copper", offer.copper());
-            yaml.set(path + ".xp", offer.xp());
-            List<String> items = new ArrayList<>();
-            for (Offer.Wanted wanted : offer.items()) {
-                items.add(wanted.amount() + "|" + wanted.item() + "|" + wanted.name());
-            }
-            yaml.set(path + ".items", items);
+            write(yaml, "queue." + offer.id(), offer);
         }
+        data.taken.forEach((id, taken) -> {
+            write(yaml, "taken." + id, taken.offer());
+            yaml.set("taken." + id + ".id", taken.offer().id());
+            yaml.set("taken." + id + ".profile", String.valueOf(taken.profile()));
+        });
         yaml.set("stats.served", data.served);
         yaml.set("stats.refused", data.refused);
         yaml.set("stats.copper", data.copper);

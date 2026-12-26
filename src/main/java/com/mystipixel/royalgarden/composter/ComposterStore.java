@@ -8,6 +8,8 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -23,6 +25,11 @@ import java.util.logging.Logger;
  */
 public final class ComposterStore {
 
+    /** Items on their way in or out: see {@link com.mystipixel.royalgarden.garden.ItemMoves}. */
+    record Move(What what, double amount, UUID profile) {
+        enum What { MATTER, FUEL, COLLECT }
+    }
+
     /** Mutable; save it through {@link #save} after changing it. */
     public static final class Data {
         private volatile double matter;
@@ -33,10 +40,24 @@ public final class ComposterStore {
         private volatile long made;
         private volatile long collected;
         private final Map<String, Integer> upgrades = new ConcurrentHashMap<>();
+        private final Map<String, Move> moves = new LinkedHashMap<>();
+        // the moves made since this was loaded
+        private final Set<String> begun = new HashSet<>();
+        int saving;
+
+        /** Moves of items that may not be saved with the player yet, oldest first. */
+        Map<String, Move> moves() {
+            return moves;
+        }
+
+        Set<String> begun() {
+            return begun;
+        }
 
         /** Nothing in it, made by it or bought for it. */
         public boolean untouched() {
-            return matter <= 0 && fuel <= 0 && stored <= 0 && made <= 0 && upgrades.values().stream().allMatch(n -> n <= 0);
+            return matter <= 0 && fuel <= 0 && stored <= 0 && made <= 0 && moves.isEmpty()
+                    && upgrades.values().stream().allMatch(n -> n <= 0);
         }
 
         public ComposterMath.State state() {
@@ -191,6 +212,17 @@ public final class ComposterStore {
                 data.setLevel(upgrade, levels.getInt(upgrade));
             }
         }
+        ConfigurationSection moves = yaml.getConfigurationSection("moves");
+        if (moves != null) {
+            for (String id : moves.getKeys(false)) {
+                try {
+                    data.moves.put(id, new Move(Move.What.valueOf(moves.getString(id + ".what")),
+                            moves.getDouble(id + ".amount"), UUID.fromString(moves.getString(id + ".profile"))));
+                } catch (RuntimeException malformed) {
+                    logger.warning("The Composter of " + player + ": ignoring malformed move '" + id + "'.");
+                }
+            }
+        }
         return data;
     }
 
@@ -234,6 +266,11 @@ public final class ComposterStore {
         for (Map.Entry<String, Integer> entry : data.upgrades.entrySet()) {
             yaml.set("upgrades." + entry.getKey(), entry.getValue());
         }
+        data.moves.forEach((id, move) -> {
+            yaml.set("moves." + id + ".what", move.what().name());
+            yaml.set("moves." + id + ".amount", move.amount());
+            yaml.set("moves." + id + ".profile", String.valueOf(move.profile()));
+        });
         return yaml.saveToString();
     }
 

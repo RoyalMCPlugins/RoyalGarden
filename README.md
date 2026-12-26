@@ -527,10 +527,12 @@ its README). On every server: the same RoyalSkyblock and RoyalGarden version and
 both, `world.slime-data-source: mysql` in RoyalSkyblock, and a `storage.server-id` of its own.
 
 - A Garden is open on one server at a time and follows its player: when they change server, the old one closes it and
-  the new one opens it, usually within a second or two. After a crash that can take up to a minute and a half.
+  the new one opens it. That takes a few seconds if its world was still open. `/garden` typed too early takes them
+  there as soon as it is ready. After a crash it can take up to a minute and a half.
 - A second server with Gardens of its own adds them with `/garden storage import`. Where the database has one for that
   profile already, that one stays. Copy the worlds first, with RoyalSkyblock's `/is admin worlds copy file-to-mysql`.
-- Admin commands work on the server a Garden is open on, or on any server while it is open nowhere. The same goes for
+- Admin commands work on the server a Garden is open on, or on any server while it is open nowhere; elsewhere they
+  name that server. The same goes for
   commands other plugins run, such as `garden xp <player> give 50`: run them on the server the player is on.
 - `/garden visit` reaches players on the same server.
 - `presets/`, `presets.yml` and the other configs are files on each server; keep them the same.

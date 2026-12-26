@@ -102,6 +102,11 @@ public final class GardenOwners implements Listener {
     // whether anything was ever built or saved for a Garden id; an id alone is recorded on every arrival
     private Predicate<UUID> inUse = garden -> true;
     private Consumer<Player> onLoading = player -> { };
+    private Consumer<Player> onAwaited = player -> { };
+    // longer than it takes to get a Garden from a server that went down
+    private static final long AWAITED_MILLIS = 120_000L;
+    private final Map<UUID, Long> awaited = new HashMap<>();
+    private final Set<UUID> changingServer = new HashSet<>();
 
     // storage.type: mysql; null for files
     private @Nullable GardenHolds holds;
@@ -317,6 +322,21 @@ public final class GardenOwners implements Listener {
     /** Told when a player is on a Garden: on join once their profile has loaded, and after a profile switch. */
     public void onArrive(BiConsumer<Player, UUID> action) {
         arrivals.add(action);
+    }
+
+    /** Told of a player who asked for their Garden before it was here, once it is; see {@link #openOnArrival}. */
+    public void setOnAwaited(Consumer<Player> action) {
+        this.onAwaited = action == null ? player -> { } : action;
+    }
+
+    /** The player wants to go to their Garden as soon as they have arrived on it, unless that takes too long. */
+    public void openOnArrival(Player player) {
+        awaited.put(player.getUniqueId(), System.currentTimeMillis());
+    }
+
+    /** The player is about to change server, so their Garden should be free soon after they quit. */
+    public void leavingFor(Player player) {
+        changingServer.add(player.getUniqueId());
     }
 
     /** Told (player, Garden id) when a player leaves a Garden's profile: on quit, and before a switch. */
@@ -674,6 +694,7 @@ public final class GardenOwners implements Listener {
         Player player = event.getPlayer();
         UUID was = current.remove(player.getUniqueId());
         arriving.remove(player.getUniqueId());
+        awaited.remove(player.getUniqueId());
         if (was != null && !event.isJoin()) {
             depart(player.getUniqueId(), was);
         }
@@ -685,8 +706,13 @@ public final class GardenOwners implements Listener {
         UUID player = event.getPlayer().getUniqueId();
         UUID was = current.remove(player);
         arriving.remove(player);
+        awaited.remove(player);
+        boolean toAnotherServer = changingServer.remove(player);
         if (was != null) {
             depart(player, was);
+            if (toAnotherServer && holds != null) {
+                holds.onMain(() -> holds.letGo(was));  // once they are out of its world
+            }
         }
     }
 
@@ -1266,6 +1292,10 @@ public final class GardenOwners implements Listener {
             } catch (RuntimeException failed) {
                 logger.log(Level.WARNING, "A Garden arrival step failed for " + player.getName(), failed);
             }
+        }
+        Long asked = awaited.remove(player.getUniqueId());
+        if (asked != null && System.currentTimeMillis() - asked < AWAITED_MILLIS) {
+            onAwaited.accept(player);
         }
     }
 

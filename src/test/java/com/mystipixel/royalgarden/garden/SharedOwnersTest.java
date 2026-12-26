@@ -55,6 +55,7 @@ class SharedOwnersTest extends DatabaseTest {
 
     private final Map<UUID, Player> online = new HashMap<>();
     private final Map<UUID, UUID> active = new HashMap<>();
+    private final Set<UUID> guests = new HashSet<>();
     private final List<Profile> profiles = new ArrayList<>(List.of(
             new Profile(FIRST, PLAYER, "Apple", Gamemode.IRONMAN, 100),
             new Profile(SECOND, PLAYER, "Banana", Gamemode.SOLO, 200)));
@@ -102,6 +103,11 @@ class SharedOwnersTest extends DatabaseTest {
                     @Override
                     public boolean hasOwner(UUID garden) {
                         return GardenOwners.onlineOwner(garden) != null;
+                    }
+
+                    @Override
+                    public boolean hasPlayers(UUID garden) {
+                        return guests.contains(garden);
                     }
 
                     @Override
@@ -494,5 +500,47 @@ class SharedOwnersTest extends DatabaseTest {
         opening.remove(GARDEN);
         until("back", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
         assertTrue(here.ready(GARDEN));
+    }
+
+    @Test
+    void aGardenAskedForTooEarlyOpensOnArrivalOnce() throws Exception {
+        List<UUID> visits = new ArrayList<>();
+        owners.setOnAwaited(player -> visits.add(player.getUniqueId()));
+        thereGets(GARDEN);
+        Player player = join(FIRST);
+        owners.openOnArrival(player);
+        until("told", () -> !elsewhere.isEmpty());
+        assertTrue(visits.isEmpty());
+        there.release(GARDEN);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        assertEquals(List.of(PLAYER), visits);
+        switchTo(SECOND);
+        until("on the other one", () -> !GARDEN.equals(GardenOwners.of(PLAYER)) && GardenOwners.of(PLAYER) != null);
+        assertEquals(1, visits.size());
+    }
+
+    @Test
+    void aPlayerWhoChangesServerLeavesNoOpenWorldBehind() throws Exception {
+        Player player = join(FIRST);
+        until("arrived", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        worlds.add(GARDEN);
+        guests.add(GARDEN);
+        owners.leavingFor(player);
+        quit();
+        holds.tick();
+        assertTrue(worlds.contains(GARDEN), "someone else is still in it");
+        guests.clear();
+        player = join(FIRST);
+        until("back", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        quit();
+        holds.tick();
+        assertTrue(worlds.contains(GARDEN), "they only left the game");
+        player = join(FIRST);
+        until("back", () -> GARDEN.equals(GardenOwners.of(PLAYER)));
+        owners.leavingFor(player);
+        quit();
+        holds.tick();
+        assertFalse(worlds.contains(GARDEN));
+        await("free", () -> thereGets(GARDEN));
     }
 }

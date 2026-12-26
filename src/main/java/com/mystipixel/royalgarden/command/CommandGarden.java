@@ -41,9 +41,12 @@ import org.bukkit.entity.Player;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
@@ -88,6 +91,8 @@ public final class CommandGarden extends PluginCommand {
     private GardenVisits visits;
     // storage.type: mysql; null for files
     private SharedGardens shared;
+    // players who never were on this server, by name in lower case; see lookingUp
+    private final Map<String, UUID> elsewhere = new HashMap<>();
 
     // They act on one player's Garden, which this server may have to fetch first. move and profiles see to it themselves.
     private static final java.util.Set<String> ON_A_GARDEN = java.util.Set.of("reset", "unlock", "lock", "clear", "visit",
@@ -433,12 +438,19 @@ public final class CommandGarden extends PluginCommand {
     // Whether the command has to wait for the Garden it is about; it is run again once that is here, or the sender is
     // told why it can't be had.
     private boolean fetching(CommandSender sender, String verb, String typed, Runnable again) {
-        if (shared == null || typed == null || !ON_A_GARDEN.contains(verb)) {
+        boolean onGarden = ON_A_GARDEN.contains(verb);
+        if (shared == null || typed == null || !onGarden && !verb.equals("profiles") && !verb.equals("move")) {
             return false;
         }
         if (!owners.isOpen()) {
             messages.send(sender, "admin-garden-unavailable", "%player%", typed);
             return true;
+        }
+        if (lookingUp(sender, typed.split(":", 2)[0], again)) {
+            return true;
+        }
+        if (!onGarden) {
+            return false;
         }
         Target target = target(sender, typed);
         if (target == null) {
@@ -460,6 +472,23 @@ public final class CommandGarden extends PluginCommand {
                 }
                 messages.send(sender, "admin-garden-unavailable", "%player%", target.name());
             }
+        });
+        return true;
+    }
+
+    // Someone who only ever played on the other servers is not known by name here, so their id is asked for first.
+    private boolean lookingUp(CommandSender sender, String name, Runnable again) {
+        if (known(name) != null) {
+            return false;
+        }
+        CompletableFuture<UUID> found = CompletableFuture.supplyAsync(() -> Bukkit.getPlayerUniqueId(name));
+        shared.holds().onMain(found).whenComplete((id, error) -> {
+            if (id == null || GardenOwners.allOf(id).isEmpty()) {
+                messages.send(sender, "admin-unknown-player", "%player%", name);
+                return;
+            }
+            elsewhere.put(name.toLowerCase(Locale.ROOT), id);
+            RewardCommands.duringCommand(again);
         });
         return true;
     }
@@ -664,14 +693,20 @@ public final class CommandGarden extends PluginCommand {
 
     // Null (with a message) if nobody of that name is known here.
     private OfflinePlayer player(CommandSender sender, String name) {
-        OfflinePlayer found = Bukkit.getPlayerExact(name);
-        if (found == null) {
-            found = Bukkit.getOfflinePlayerIfCached(name);
-        }
+        OfflinePlayer found = known(name);
         if (found == null) {
             messages.send(sender, "admin-unknown-player", "%player%", name);
         }
         return found;
+    }
+
+    private OfflinePlayer known(String name) {
+        OfflinePlayer found = Bukkit.getPlayerExact(name);
+        if (found == null) {
+            found = Bukkit.getOfflinePlayerIfCached(name);
+        }
+        UUID id = found == null ? elsewhere.get(name.toLowerCase(Locale.ROOT)) : null;
+        return id == null ? found : Bukkit.getOfflinePlayer(id);
     }
 
     // One of a player's profiles, by name or the start of its id. Null (with a message) if none fits.
@@ -1266,9 +1301,11 @@ public final class CommandGarden extends PluginCommand {
                 "%tier%", String.valueOf(crop.tierOf(Math.max(0, amount))));
     }
 
-    private void visit(Player player) {
+    /** To their own Garden; as soon as it is known and here, if it isn't yet. */
+    public void visit(Player player) {
         UUID garden = GardenOwners.ofOrTell(player);
         if (garden == null) {
+            owners.openOnArrival(player);
             return;
         }
         if (!worlds.isLoaded(garden)) {

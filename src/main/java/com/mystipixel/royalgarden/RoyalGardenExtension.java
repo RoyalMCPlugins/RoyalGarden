@@ -473,7 +473,7 @@ public final class RoyalGardenExtension extends Extension {
                 com.mystipixel.royalskyblock.listener.CommandGateListener.refuse(host, player, command));
         Purchases purchases = new Purchases(currency, host::purseBalance, econGuard, contests, messages, getLogger());
         if (shared != null && ServerSwitches.supported()) {
-            this.serverSwitches = new ServerSwitches(purchases);
+            this.serverSwitches = new ServerSwitches(purchases, owners::leavingFor);
             Bukkit.getPluginManager().registerEvents(serverSwitches, getPlugin());
         }
         RewardCommands.configure(player -> balance(host, player), econGuard,
@@ -659,6 +659,7 @@ public final class RoyalGardenExtension extends Extension {
         garden.setClearing(clearing);
         garden.setVisits(visits);
         garden.setShared(shared);
+        owners.setOnAwaited(garden::visit);
         this.gardenCommand = garden;
         this.deskCommand = new CommandDesk(getPlugin(), config.commandName("desk", "desk"), menu);
         gardenCommand.register();
@@ -748,6 +749,12 @@ public final class RoyalGardenExtension extends Extension {
             @Override
             public boolean hasOwner(java.util.UUID garden) {
                 return GardenOwners.onlineOwner(garden) != null;
+            }
+
+            @Override
+            public boolean hasPlayers(java.util.UUID garden) {
+                org.bukkit.World world = Bukkit.getWorld(GardenWorlds.worldName(garden));
+                return world != null && !world.getPlayers().isEmpty();
             }
 
             @Override

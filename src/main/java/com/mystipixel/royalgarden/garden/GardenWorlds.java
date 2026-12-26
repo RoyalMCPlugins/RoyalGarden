@@ -135,6 +135,9 @@ public final class GardenWorlds {
             if (error != null) {
                 logger.warning("Could not close Garden '" + name + "': " + error.getMessage() + "; trying again.");
             }
+            if (holds != null) {
+                holds.onMain(() -> holds.releaseUnused(owner));      // another server may be waiting for it
+            }
         }));
     }
 

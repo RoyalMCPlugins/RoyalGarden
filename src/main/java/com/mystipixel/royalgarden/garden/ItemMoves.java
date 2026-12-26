@@ -26,13 +26,19 @@ public final class ItemMoves {
 
     /** Where notes and inventories are saved; RoyalSkyblock outside tests. */
     public interface Profiles {
+        /** Whether notes exist at all. */
+        boolean hasNotes();
+
         /** Blank if there is none, null while no profile is loaded for them. */
         @Nullable String note(UUID player);
 
         /** False if notes can't be kept. */
         boolean setNote(UUID player, String value);
 
-        /** Completes on the main thread, with whether the player as they are now is saved. */
+        /**
+         * Completes on the main thread: true if the player as they are now is saved, and what they are given next will
+         * be saved too.
+         */
         CompletableFuture<Boolean> save(UUID player);
     }
 
@@ -51,33 +57,29 @@ public final class ItemMoves {
     /** With notes if this RoyalSkyblock has them (newer than 2026.52.1). */
     public static ItemMoves withHost() {
         return new ItemMoves(new Profiles() {
-            private boolean noted = true;
+            private final boolean noted = notesExist();
+
+            @Override
+            public boolean hasNotes() {
+                return noted;
+            }
 
             @Override
             public @Nullable String note(UUID player) {
-                try {
-                    return RoyalSkyblockApi.profileNote(player, NOTE);
-                } catch (LinkageError older) {
-                    return null;
-                }
+                return noted ? RoyalSkyblockApi.profileNote(player, NOTE) : null;
             }
 
             @Override
             public boolean setNote(UUID player, String value) {
-                if (noted) {
-                    try {
-                        return RoyalSkyblockApi.setProfileNote(player, NOTE, value);
-                    } catch (LinkageError older) {
-                        noted = false;
-                    }
-                }
-                return false;
+                return noted && RoyalSkyblockApi.setProfileNote(player, NOTE, value);
             }
 
             @Override
             public CompletableFuture<Boolean> save(UUID player) {
                 try {
-                    return RoyalSkyblockApi.savePlayerNowAsync(player);
+                    // no active profile: they are being handed to another server, or this one is stopping
+                    return RoyalSkyblockApi.savePlayerNowAsync(player)
+                            .thenApply(saved -> saved && RoyalSkyblockApi.activeProfileId(player) != null);
                 } catch (LinkageError older) {
                     return CompletableFuture.completedFuture(false);
                 }
@@ -85,9 +87,23 @@ public final class ItemMoves {
         });
     }
 
+    private static boolean notesExist() {
+        try {
+            RoyalSkyblockApi.class.getMethod("setProfileNote", UUID.class, String.class, String.class);
+            return true;
+        } catch (NoSuchMethodException | LinkageError older) {
+            return false;
+        }
+    }
+
+    /** False while what the player carries is not being saved, as after their items could not be read. */
+    public boolean mayMove(UUID player) {
+        return !profiles.hasNotes() || profiles.note(player) != null;
+    }
+
     /** An id for a move that follows in this tick, or null if it can't be followed: then just {@link #save} after it. */
     public @Nullable String begin(UUID player) {
-        String note = profiles.note(player);
+        String note = profiles.hasNotes() ? profiles.note(player) : null;
         if (note == null) {
             return null;
         }

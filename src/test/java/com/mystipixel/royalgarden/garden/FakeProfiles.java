@@ -14,6 +14,7 @@ public final class FakeProfiles implements ItemMoves.Profiles {
     private String storedNote = "";
     private final List<CompletableFuture<Boolean>> asked = new ArrayList<>();
     public boolean hasNotes = true;
+    public boolean loaded = true;
 
     public FakeProfiles(int items) {
         this.items = items;
@@ -21,8 +22,13 @@ public final class FakeProfiles implements ItemMoves.Profiles {
     }
 
     @Override
+    public boolean hasNotes() {
+        return hasNotes;
+    }
+
+    @Override
     public String note(UUID player) {
-        return hasNotes ? note : null;
+        return hasNotes && loaded ? note : null;
     }
 
     @Override

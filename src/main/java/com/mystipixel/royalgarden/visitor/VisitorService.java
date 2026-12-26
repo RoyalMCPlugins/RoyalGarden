@@ -363,7 +363,7 @@ public final class VisitorService {
                     missing));
             return false;
         }
-        if (data.taken().size() >= ItemMoves.MAX_OPEN) {
+        if (data.taken().size() >= ItemMoves.MAX_OPEN || !moves.mayMove(player.getUniqueId())) {
             messages.send(player, "storage-busy");
             return false;
         }
@@ -421,7 +421,13 @@ public final class VisitorService {
                 continue;
             }
             switch (moves.check(owner, taken.profile(), entry.getKey())) {
-                case MADE -> finish(player, owner, data, entry.getKey());
+                case MADE -> {
+                    if (!taken.profile().equals(GardenOwners.profileOf(owner))) {
+                        logger.warning("Garden " + owner + " of " + player.getName() + " changed profile before this was"
+                                + " settled, so it counts as done: " + taken);
+                    }
+                    data.begun().add(entry.getKey());  // done with once a save says so
+                }
                 case NOT_MADE -> {
                     data.taken().remove(entry.getKey());
                     data.add(taken.offer());

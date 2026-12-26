@@ -177,7 +177,13 @@ public final class ComposterService {
                 continue;
             }
             switch (moves.check(owner, move.profile(), entry.getKey())) {
-                case MADE -> finish(player, owner, data, entry.getKey());
+                case MADE -> {
+                    if (!move.profile().equals(GardenOwners.profileOf(owner))) {
+                        logger.warning("Garden " + owner + " of " + player.getName() + " changed profile before this was"
+                                + " settled, so it counts as done: " + move);
+                    }
+                    data.begun().add(entry.getKey());  // done with once a save says so
+                }
                 case NOT_MADE -> {
                     data.moves().remove(entry.getKey());
                     switch (move.what()) {
@@ -233,8 +239,8 @@ public final class ComposterService {
         }
     }
 
-    private boolean tooManyMoves(Player player, ComposterStore.Data data) {
-        if (data.moves().size() < ItemMoves.MAX_OPEN) {
+    private boolean refuseMove(Player player, ComposterStore.Data data) {
+        if (data.moves().size() < ItemMoves.MAX_OPEN && moves.mayMove(player.getUniqueId())) {
             return false;
         }
         messages.send(player, "storage-busy");
@@ -292,7 +298,7 @@ public final class ComposterService {
             messages.send(player, anyMatch ? "composter-tank-full" : "composter-nothing-to-insert", "%tank%", name);
             return false;
         }
-        if (tooManyMoves(player, data)) {
+        if (refuseMove(player, data)) {
             return false;
         }
         // Save first and move the items only once it is on disk; a failed save changes nothing.
@@ -391,7 +397,7 @@ public final class ComposterService {
             messages.send(player, "composter-inventory-full");
             return false;
         }
-        if (tooManyMoves(player, data)) {
+        if (refuseMove(player, data)) {
             return false;
         }
         long collectedBefore = data.collected();

@@ -203,6 +203,7 @@ class ItemMovesTest {
         crash();
         assertEquals(13, profiles.items);
         composter(0, 0);
+        profiles.answer(true);
         crash();
         composter(0, 0);
         assertEquals(3, composter.store().get(GARDEN).collected());
@@ -238,6 +239,8 @@ class ItemMovesTest {
         visitors.accept(player, guest().id());
         profiles.store();
         crash();
+        assertEquals(0, copper);
+        profiles.answer(true);
         served(1);
         crash();
         served(1);
@@ -262,7 +265,30 @@ class ItemMovesTest {
         assertEquals(0, copper);
         owners.when(() -> GardenOwners.of(player)).thenReturn(GARDEN);
         visitors.settle(player);
+        profiles.answer(true);
         served(1);
+    }
+
+    @Test
+    void loadingTheGardenAgainDoesNotMakeAMoveFinal() {
+        visitors.accept(player, guest().id());
+        profiles.answer(false);
+        writer.close();
+        boot();                                        // the Garden alone, as on a reload
+        visitors.settle(player);
+        assertEquals(0, copper);
+        crash();
+        served(0);
+    }
+
+    @Test
+    void nothingMovesWhileThePlayerIsNotSaved() {
+        profiles.loaded = false;
+        fill(3);
+        assertFalse(composter.collect(player));
+        assertFalse(visitors.accept(player, guest().id()));
+        composter(3, 0);
+        served(0);
     }
 
     @Test

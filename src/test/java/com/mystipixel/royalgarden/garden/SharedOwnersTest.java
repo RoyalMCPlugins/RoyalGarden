@@ -7,6 +7,7 @@ import com.mystipixel.royalgarden.storage.GardenRecords.Kind;
 import com.mystipixel.royalgarden.storage.GardenRow;
 import com.mystipixel.royalgarden.storage.Wire;
 import com.mystipixel.royalskyblock.api.ProfileDeleteEvent;
+import com.mystipixel.royalskyblock.api.ProfileInfo;
 import com.mystipixel.royalskyblock.api.ProfileSwitchEvent;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
@@ -137,6 +138,11 @@ class SharedOwnersTest extends DatabaseTest {
             @Override
             public List<Profile> peekProfiles(UUID player) {
                 return List.copyOf(profiles);
+            }
+
+            @Override
+            public CompletableFuture<List<ProfileInfo>> readProfiles(UUID player) {
+                return CompletableFuture.completedFuture(List.of());
             }
 
             @Override

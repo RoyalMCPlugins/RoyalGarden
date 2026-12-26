@@ -809,6 +809,16 @@ public final class RoyalGardenExtension extends Extension {
             }
 
             @Override
+            public java.util.concurrent.CompletableFuture<java.util.List<com.mystipixel.royalskyblock.api.ProfileInfo>>
+                    readProfiles(java.util.UUID player) {
+                try {
+                    return com.mystipixel.royalskyblock.api.RoyalSkyblockApi.profilesOf(player);
+                } catch (LinkageError olderHost) {     // Gardens are then listed without their profiles' names
+                    return java.util.concurrent.CompletableFuture.completedFuture(java.util.List.of());
+                }
+            }
+
+            @Override
             public java.util.UUID activeProfile(java.util.UUID player) {
                 return com.mystipixel.royalskyblock.api.RoyalSkyblockApi.activeProfileId(player);
             }

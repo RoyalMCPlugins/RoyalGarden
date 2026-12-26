@@ -5,6 +5,7 @@ import com.mystipixel.royalgarden.storage.DatabaseRecords.Claim;
 import com.mystipixel.royalgarden.storage.GardenRow;
 import com.mystipixel.royalgarden.storage.GardenTask;
 import com.mystipixel.royalskyblock.api.ProfileDeleteEvent;
+import com.mystipixel.royalskyblock.api.ProfileInfo;
 import com.mystipixel.royalskyblock.api.ProfileSwitchEvent;
 import com.mystipixel.royalskyblock.api.RoyalSkyblockApi;
 import com.mystipixel.royalskyblock.profile.Gamemode;
@@ -30,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -136,6 +138,9 @@ public final class GardenOwners implements Listener {
     public interface HostProfiles {
         /** As RoyalSkyblock's {@code peekProfiles}: null while the list is being read. Main thread. */
         @Nullable List<Profile> peekProfiles(UUID player);
+
+        /** The profiles of a player who may be offline, oldest first; completes on any thread. */
+        CompletableFuture<List<ProfileInfo>> readProfiles(UUID player);
 
         /** The active profile of a player whose profile is loaded here, or null. */
         @Nullable UUID activeProfile(UUID player);
@@ -519,10 +524,42 @@ public final class GardenOwners implements Listener {
         }
     }
 
+    private static final long OFFLINE_LIST_MILLIS = 30_000L;
+
+    /** The profiles of an offline player as admin commands asked for them. */
+    private record OfflineList(CompletableFuture<List<ProfileInfo>> profiles, long asked) {
+
+        boolean usable() {
+            return !profiles.isDone() || !profiles.isCompletedExceptionally()
+                    && System.currentTimeMillis() - asked < OFFLINE_LIST_MILLIS;
+        }
+    }
+
+    private final Map<UUID, OfflineList> offlineLists = new HashMap<>();
+
+    // Null while they are being read. The host keeps the lists of online players only.
+    private @Nullable List<ProfileInfo> listed(HostProfiles profiles, UUID player) {
+        if (Bukkit.getPlayer(player) != null) {
+            offlineLists.remove(player);
+            List<Profile> found = profiles.peekProfiles(player);
+            return found == null ? null : found.stream().sorted(Comparator.comparingLong(p -> since(player, p)))
+                    .map(p -> new ProfileInfo(p.id(), p.name(), p.gamemode().key(), p.owner(), p.createdAt(), false))
+                    .toList();
+        }
+        offlineLists.values().removeIf(list -> !list.usable());
+        OfflineList list = offlineLists.computeIfAbsent(player, id -> new OfflineList(
+                profiles.readProfiles(id).whenComplete((found, error) -> {
+                    if (error != null) {
+                        logger.log(Level.WARNING, "Could not read the profiles of " + id, error);
+                    }
+                }), System.currentTimeMillis()));
+        return list.profiles().isDone() && !list.profiles().isCompletedExceptionally() ? list.profiles().join() : null;
+    }
+
     /** Whether the host is still reading the player's profiles, so {@link #heldBy} has no names yet. */
     public static boolean listing(UUID player) {
         HostProfiles profiles = instance == null ? null : instance.host.get();
-        return profiles != null && profiles.peekProfiles(player) == null;
+        return profiles != null && instance.listed(profiles, player) == null;
     }
 
     /** For admins: the player's profiles, oldest first, then Gardens on profiles the host did not list. */
@@ -533,14 +570,14 @@ public final class GardenOwners implements Listener {
             return out;
         }
         HostProfiles profiles = owners.host.get();
-        List<Profile> listed = profiles == null ? null : profiles.peekProfiles(player);
+        List<ProfileInfo> listed = profiles == null ? null : owners.listed(profiles, player);
         UUID now = owners.current.get(player);
         Set<UUID> seen = new HashSet<>();
         if (listed != null) {
-            listed.stream().sorted(Comparator.comparingLong(p -> since(player, p))).forEach(p -> {
+            listed.forEach(p -> {
                 UUID garden = owners.ids.get(new Key(player, p.id()));
                 seen.add(p.id());
-                out.add(new Held(p.id(), p.name(), p.gamemode().key(), garden, garden != null && garden.equals(now)));
+                out.add(new Held(p.id(), p.name(), p.gamemode(), garden, garden != null && garden.equals(now)));
             });
         }
         for (UUID garden : allOf(player)) {

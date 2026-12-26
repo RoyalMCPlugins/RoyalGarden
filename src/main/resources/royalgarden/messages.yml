@@ -8,7 +8,7 @@ garden-opening: "&7Opening your Garden…"
 garden-welcome: "&aWelcome to your Garden. &7Talk to Sam, or use /desk."
 garden-open-failed: "&cYour Garden could not be opened. The error is in the server log."
 # While it is not known yet which of their profiles' Gardens to open (moments after joining).
-garden-loading: "&7Your Garden is still loading, try again in a moment."
+garden-loading: "&7Your Garden is still loading, one moment."
 # When a player leaves a coop and the profile they go to has a Garden already.
 garden-kept-from-coop: "&eYour Garden from the coop is kept, but it isn't on this profile, which has its own already. &7Ask staff if you want it here instead."
 garden-unreadable: "&cYour Garden's data could not be read. Please contact staff; nothing has been lost."

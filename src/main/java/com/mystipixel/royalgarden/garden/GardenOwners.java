@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -105,8 +106,20 @@ public final class GardenOwners implements Listener {
     private Consumer<Player> onAwaited = player -> { };
     // longer than it takes to get a Garden from a server that went down
     private static final long AWAITED_MILLIS = 120_000L;
-    private final Map<UUID, Long> awaited = new HashMap<>();
-    private final Set<UUID> changingServer = new HashSet<>();
+    // the host may still be moving someone who just joined; after that, another world means they changed their mind
+    private static final long SETTLING_MILLIS = 10_000L;
+    private static final long CHANGING_MILLIS = 60_000L;
+    private final Map<UUID, Awaited> awaited = new HashMap<>();
+    // since when; a change of server can still fall through
+    private final Map<UUID, Long> changingServer = new HashMap<>();
+
+    private record Awaited(long since, @Nullable World from) {
+
+        boolean stillWanted(Player player) {
+            long waited = System.currentTimeMillis() - since;
+            return waited < SETTLING_MILLIS || waited < AWAITED_MILLIS && Objects.equals(from, player.getWorld());
+        }
+    }
 
     // storage.type: mysql; null for files
     private @Nullable GardenHolds holds;
@@ -329,14 +342,14 @@ public final class GardenOwners implements Listener {
         this.onAwaited = action == null ? player -> { } : action;
     }
 
-    /** The player wants to go to their Garden as soon as they have arrived on it, unless that takes too long. */
+    /** The player wants to go to their Garden as soon as they have arrived on it, unless they go elsewhere first. */
     public void openOnArrival(Player player) {
-        awaited.put(player.getUniqueId(), System.currentTimeMillis());
+        awaited.put(player.getUniqueId(), new Awaited(System.currentTimeMillis(), player.getWorld()));
     }
 
     /** The player is about to change server, so their Garden should be free soon after they quit. */
     public void leavingFor(Player player) {
-        changingServer.add(player.getUniqueId());
+        changingServer.put(player.getUniqueId(), System.currentTimeMillis());
     }
 
     /** Told (player, Garden id) when a player leaves a Garden's profile: on quit, and before a switch. */
@@ -707,7 +720,8 @@ public final class GardenOwners implements Listener {
         UUID was = current.remove(player);
         arriving.remove(player);
         awaited.remove(player);
-        boolean toAnotherServer = changingServer.remove(player);
+        Long since = changingServer.remove(player);
+        boolean toAnotherServer = since != null && System.currentTimeMillis() - since < CHANGING_MILLIS;
         if (was != null) {
             depart(player, was);
             if (toAnotherServer && holds != null) {
@@ -1293,8 +1307,8 @@ public final class GardenOwners implements Listener {
                 logger.log(Level.WARNING, "A Garden arrival step failed for " + player.getName(), failed);
             }
         }
-        Long asked = awaited.remove(player.getUniqueId());
-        if (asked != null && System.currentTimeMillis() - asked < AWAITED_MILLIS) {
+        Awaited asked = awaited.remove(player.getUniqueId());
+        if (asked != null && asked.stillWanted(player)) {
             onAwaited.accept(player);
         }
     }

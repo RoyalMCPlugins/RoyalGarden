@@ -33,6 +33,9 @@ public final class GardenHolds {
         /** Whether its owner is on it on this server. */
         boolean hasOwner(UUID garden);
 
+        /** Whether anyone is in its world. */
+        boolean hasPlayers(UUID garden);
+
         /** Whether its world is loaded, or still being saved or unloaded. */
         boolean hasWorld(UUID garden);
 
@@ -191,6 +194,28 @@ public final class GardenHolds {
         pins.computeIfPresent(garden, (id, count) -> count > 1 ? count - 1 : null);
     }
 
+    /** Its owner has gone to another server, which will ask for it: closes it now unless someone is still in it. */
+    public void letGo(UUID garden) {
+        if (records.ready(garden) && !pins.containsKey(garden) && !here.hasOwner(garden) && !here.hasPlayers(garden)) {
+            here.closeWorld(garden, true);
+            releaseUnused(garden);
+        }
+    }
+
+    /** Lets other servers have it if nothing here needs it any more. */
+    public void releaseUnused(UUID garden) {
+        if (records.held().contains(garden)) {
+            releaseHeld(garden);
+        }
+    }
+
+    private void releaseHeld(UUID garden) {
+        if (!pins.containsKey(garden) && !here.needs(garden)) {
+            here.drop(garden);
+            records.release(garden);
+        }
+    }
+
     /** Once a second. */
     public void tick() {
         drain();
@@ -208,11 +233,6 @@ public final class GardenHolds {
                 records.forget(garden);
             }
         }
-        for (UUID garden : records.held()) {
-            if (!pins.containsKey(garden) && !here.needs(garden)) {
-                here.drop(garden);
-                records.release(garden);
-            }
-        }
+        records.held().forEach(this::releaseHeld);
     }
 }

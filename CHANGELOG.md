@@ -1,3 +1,41 @@
+## 2026.52.2 - 2026-12-26
+
+Gardens can now be saved in a MySQL database and shared by several servers. Files stay the default.
+
+### Before you update
+- Back up `plugins/RoyalSkyblock/`, your Garden worlds and your databases first.
+- Update RoyalSkyblock to 2026.52.4 at the same time, and read its notes. Several servers and the command that copies worlds need it.
+- **With files, nothing moves.** Every profile keeps the Garden it has, Ironman ones too.
+- Your config files are not changed. New settings and messages use their built-in defaults until you add them by hand. For the database, add the `storage` block shown below.
+- **Going back to an older version:** older versions only know files. If you switched to the database, run `/garden storage export` first, a minute after the last player left every server, set `storage.type: local`, and only then put the old jar back.
+
+### Features
+- **Gardens in a database.** Set this in RoyalGarden's `config.yml` and restart:
+  ```yaml
+  storage:
+    type: mysql
+  ```
+  It uses the login from RoyalSkyblock's `storage.mysql` block. For another login, add `use-royalskyblock-login: false` and your own `mysql` block under `storage`. The first start moves all Gardens into the database and keeps the files with `.migrated` behind their names.
+- **Several servers.** A Garden follows its player from server to server behind a proxy. After a change it opens within a few seconds, and `/garden` typed too early takes the player there as soon as it is ready. After a server crash it can take up to a minute and a half.
+- For several servers you need, on every one: the same plugin versions and configs, RoyalSkyblock's `network.enabled`, `storage.type: mysql` in both plugins, and in RoyalSkyblock's `config.yml` `world.slime-data-source: mysql` and a `storage.server-id` of its own (the server's name in the proxy). Read "Several servers, one database" in the README first.
+- If your worlds are still in files, copy them with RoyalSkyblock's `/is admin worlds copy file-to-mysql` before anyone joins.
+- `/garden storage` shows where Gardens are saved. `/garden storage import` adds the Gardens of a second server. If a profile already has one in the database, that one stays.
+- While the database can't be reached, players can go on in their open Garden. Buying, claiming and rewards wait until it is back.
+- `/garden visit` only reaches players on the same server.
+- Staff commands work on the server that has the Garden open, or on any server while it is open nowhere. Elsewhere they name that server.
+- `/garden move` asks for `confirm` before a Garden goes to an Ironman profile.
+- A player who leaves a coop is told when their coop Garden is kept but isn't on their profile. Staff can move it with `/garden move`.
+
+### Fixes
+- `/garden profiles` and `/garden move` work for offline players.
+- Level rewards wait until the player is on the profile that Garden belongs to.
+- Money owed for a preset that could not be finished follows the Garden when it moves to another profile, except to Ironman.
+- Confirming a preset counts only for the Garden you clicked in.
+- Compost, Composter items and visitor trades are saved together with the player.
+
+### Not tested
+- MariaDB on a real server (only MySQL 8.4), and BungeeCord (only Velocity).
+
 ## 2026.52.1 - 2026-12-25
 
 ### Before you update

@@ -16,6 +16,10 @@ public final class FakeProfiles implements ItemMoves.Profiles {
     public boolean hasNotes = true;
     public boolean loaded = true;
 
+    /** What the profile the player was on before was saved with; null once its row is gone. */
+    public CompletableFuture<String> before = new CompletableFuture<>();
+    public int read;
+
     public FakeProfiles(int items) {
         this.items = items;
         this.storedItems = items;
@@ -29,6 +33,12 @@ public final class FakeProfiles implements ItemMoves.Profiles {
     @Override
     public String note(UUID player) {
         return hasNotes && loaded ? note : null;
+    }
+
+    @Override
+    public CompletableFuture<String> noteOf(UUID player, UUID profile) {
+        read++;
+        return before;
     }
 
     @Override

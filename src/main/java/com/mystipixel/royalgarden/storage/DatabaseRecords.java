@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientConnectionException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -43,11 +45,16 @@ import java.util.logging.Logger;
  */
 public final class DatabaseRecords implements GardenRecords {
 
-    /** How long things may take; shorter in tests. */
+    /**
+     * How long things may take; shorter in tests.
+     *
+     * @param unsentMax nothing is paid for after this long without word from the database, or with an unsent change
+     */
     public record Timing(long renewEvery, long validFor, long takeOverAfter, long unsentMax, long lookEvery,
                          long newsEvery, long wantedFor, long retryEvery, long stopWait) {
 
-        public static final Timing NORMAL = new Timing(10_000, 60_000, 90_000, 10_000, 1_000, 5_000, 15_000, 2_000, 15_000);
+        public static final Timing NORMAL = new Timing(10_000, 60_000, 90_000, 3_000, 1_000, 5_000, 15_000, 2_000,
+                15_000);
     }
 
     /** How {@link #claim} went. */
@@ -158,6 +165,9 @@ public final class DatabaseRecords implements GardenRecords {
     private volatile boolean closing;
     private volatile boolean started;
     private volatile boolean unreachable;
+    // when the database last answered; for paying, which stops much sooner than the hold does
+    private volatile long answeredNanos;
+    private volatile boolean answering;
     private long newsFrom;
 
     /** Opens nothing yet; {@link #start} does. Throws if another process uses the same data folder. */
@@ -226,6 +236,7 @@ public final class DatabaseRecords implements GardenRecords {
             newsFrom = GardenDatabase.now(c);
             return GardenDatabase.all(c);
         });
+        answered();
         if (!started) {
             started = true;
             every(timing.renewEvery(), this::renew);
@@ -573,6 +584,7 @@ public final class DatabaseRecords implements GardenRecords {
     private void lookForWanted() {
         try {
             List<UUID> wanted = beatLink.transaction(c -> GardenDatabase.wanted(c, self, timing.wantedFor()));
+            answered();
             Listener told = listener;
             if (told != null && !wanted.isEmpty()) {
                 told.wanted(wanted);
@@ -602,7 +614,27 @@ public final class DatabaseRecords implements GardenRecords {
         }
     }
 
+    private void answered() {
+        answeredNanos = System.nanoTime();
+        answering = true;
+    }
+
+    // not for one Garden's trouble, such as a text that is too long
+    private static boolean isOutage(Throwable why) {
+        for (Throwable t = why; t != null; t = t.getCause()) {
+            if (t instanceof IOException || t instanceof SQLTransientConnectionException
+                    || t instanceof SQLRecoverableException
+                    || t instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("08")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void unreachable(Exception why) {
+        if (isOutage(why)) {
+            answering = false;
+        }
         if (!unreachable && !closing) {
             unreachable = true;
             logger.warning("The Garden database can't be reached (" + why.getMessage() + "). Changes are kept here"
@@ -611,6 +643,7 @@ public final class DatabaseRecords implements GardenRecords {
     }
 
     private void reached() {
+        answered();
         if (unreachable) {
             unreachable = false;
             logger.info("The Garden database can be reached again.");
@@ -770,10 +803,10 @@ public final class DatabaseRecords implements GardenRecords {
     }
 
     private boolean canSave(Hold hold) {
-        if (!valid(hold)) {
+        long now = System.nanoTime();
+        if (!valid(hold) || !answering || now - answeredNanos > timing.unsentMax() * 1_000_000L) {
             return false;
         }
-        long now = System.nanoTime();
         for (Rec record : hold.records.values()) {
             if (record.unsent() && now - record.since > timing.unsentMax() * 1_000_000L) {
                 return false;
@@ -826,6 +859,24 @@ public final class DatabaseRecords implements GardenRecords {
             change(record, text);
         }
         shipSoon(hold);
+    }
+
+    @Override
+    public CompletableFuture<Void> sent(UUID garden) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        Hold hold = heldNow(garden);
+        onWork(() -> tellSent(garden, hold, done));
+        return done;
+    }
+
+    private void tellSent(UUID garden, @Nullable Hold hold, CompletableFuture<Void> done) {
+        if (hold == null || heldNow(garden) != hold) {
+            done.completeExceptionally(new IOException("this server does not have Garden " + garden));
+        } else if (ship(hold)) {
+            done.complete(null);
+        } else {
+            later(() -> tellSent(garden, hold, done));
+        }
     }
 
     @Override

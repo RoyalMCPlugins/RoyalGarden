@@ -1,3 +1,18 @@
+## 2026.52.3 - 2026-12-27
+
+A small reliability update for the Composter, visitors and database storage.
+
+### Before you update
+- Back up `plugins/RoyalSkyblock/`, your Garden worlds and your databases first.
+- Update RoyalSkyblock to 2026.52.5 at the same time. Some of the changes need it.
+- This version changes no settings and no saved data, so you can go back to 2026.52.2.
+- Coming from a version older than 2026.52.2? Read the 2026.52.2 notes first.
+- Servers that share one database have to be stopped and updated together.
+
+### Fixes
+- Composter and visitor progress is saved more reliably together with the player's inventory.
+- With `storage.type: mysql`, buying, claiming and rewards now pause sooner, within about 3 seconds, when the database can't be reached. They start again by themselves a few seconds after it is back.
+
 ## 2026.52.2 - 2026-12-26
 
 Gardens can now be saved in a MySQL database and shared by several servers. Files stay the default.

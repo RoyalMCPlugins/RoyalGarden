@@ -62,8 +62,8 @@ public final class ItemMoves {
 
     /** More than this may not wait for their save, see {@link #KEPT}. */
     public static final int MAX_OPEN = 20;
-    // Ids stay in the note for a while after they are done, as the Garden may be a save behind.
-    private static final int KEPT = 3 * MAX_OPEN;
+    // Ids stay in the note for a while after they are done, as the Garden may be a save behind. The oldest come first.
+    private static final int KEPT = 6 * MAX_OPEN;
     private static final String NOTE = "royalgarden:moves";
 
     private static final long ANSWER_MILLIS = 60_000L;
@@ -141,6 +141,7 @@ public final class ItemMoves {
         if (note == null) {
             return null;
         }
+        asked.remove(player);                          // what was read of other profiles is from before this move
         List<String> ids = ids(note);
         String id = "m" + UUID.randomUUID().toString().substring(0, 8);
         ids.add(id);
@@ -203,10 +204,16 @@ public final class ItemMoves {
         if (note == null || now == null) {
             return;
         }
-        Set<String> all = new LinkedHashSet<>(ids(now));
+        // In front of the player's own, which must outlast them. The mark says that an id that is missing was never
+        // there, so it is the first to go, and a full note, which may have lost some, gets none.
+        Set<String> all = new LinkedHashSet<>();
+        if (ids(note).size() < KEPT) {
+            all.add(paid(coop));
+        }
         all.addAll(ids(note));
-        all.remove(paid(coop));
-        all.add(paid(coop));                           // so an id that is missing was never there
+        List<String> own = ids(now);
+        own.remove(paid(coop));
+        all.addAll(own);
         if (profiles.setNote(player, String.join(" ", all))) {
             profiles.save(player);
         }

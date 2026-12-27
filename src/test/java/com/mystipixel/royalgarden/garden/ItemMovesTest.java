@@ -363,7 +363,7 @@ class ItemMovesTest {
             String note = collectedAndMoved(saved);
             profiles.setNote(PLAYER, "m1");
             new ItemMoves(profiles).paidOut(PLAYER, PROFILE, note);
-            assertTrue(profiles.note(PLAYER).startsWith("m1 "));
+            assertTrue(profiles.note(PLAYER).endsWith(" m1"));
             profiles.before = CompletableFuture.completedFuture(null);     // its row is gone
             composter.settle(player);
             profiles.answer(true);
@@ -371,6 +371,22 @@ class ItemMovesTest {
             assertTrue(TestMoves.open(composter, GARDEN) == 0);
             owners.when(() -> GardenOwners.profileOf(GARDEN)).thenReturn(PROFILE);
         }
+    }
+
+    @Test
+    void aPayoutDoesNotPushOutThePlayersOwnMoves() {
+        ItemMoves moves = new ItemMoves(profiles);
+        String own = "";
+        for (int i = 0; i < 200; i++) {
+            own = moves.begin(PLAYER);
+        }
+        String full = profiles.note(PLAYER).replace('m', 'c');
+        UUID coop = UUID.randomUUID();
+        moves.paidOut(PLAYER, coop, full);
+        moves.begin(PLAYER);
+        assertEquals(ItemMoves.Found.MADE, moves.check(GARDEN, PROFILE, own));
+        profiles.before = CompletableFuture.completedFuture(null);
+        assertEquals(ItemMoves.Found.UNTRACKED, moves.check(GARDEN, coop, "c0000000"), "it may have been there once");
     }
 
     @Test

@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientConnectionException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -617,8 +619,22 @@ public final class DatabaseRecords implements GardenRecords {
         answering = true;
     }
 
+    // not for one Garden's trouble, such as a text that is too long
+    private static boolean isOutage(Throwable why) {
+        for (Throwable t = why; t != null; t = t.getCause()) {
+            if (t instanceof IOException || t instanceof SQLTransientConnectionException
+                    || t instanceof SQLRecoverableException
+                    || t instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("08")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void unreachable(Exception why) {
-        answering = false;
+        if (isOutage(why)) {
+            answering = false;
+        }
         if (!unreachable && !closing) {
             unreachable = true;
             logger.warning("The Garden database can't be reached (" + why.getMessage() + "). Changes are kept here"

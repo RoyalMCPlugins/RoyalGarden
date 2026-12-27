@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.LongSupplier;
 
 /**
  * Keeps a Garden and its player's inventory in step. The two are saved apart: the Garden here, the inventory with the
@@ -67,16 +68,25 @@ public final class ItemMoves {
     private static final String NOTE = "royalgarden:moves";
 
     private static final long ANSWER_MILLIS = 60_000L;
+    // some of eco's older versions can never say what is stored
+    private static final long GIVE_UP_MILLIS = 5 * 60_000L;
 
     private final Profiles profiles;
     private final Map<UUID, Asked> asked = new HashMap<>();
+    private final Map<UUID, Long> failingSince = new HashMap<>();
+    private final LongSupplier clock;
 
     // the note of another profile of a player, good for a moment
     private record Asked(UUID profile, CompletableFuture<String> note, long since) {
     }
 
     public ItemMoves(Profiles profiles) {
+        this(profiles, System::currentTimeMillis);
+    }
+
+    ItemMoves(Profiles profiles, LongSupplier clock) {
         this.profiles = profiles;
+        this.clock = clock;
     }
 
     /** With notes if this RoyalSkyblock has them (newer than 2026.52.1). */
@@ -167,12 +177,15 @@ public final class ItemMoves {
             return Found.MADE;
         }
         CompletableFuture<String> before = noteOf(player, profile);
-        if (before.isCompletedExceptionally()) {
-            asked.remove(player);                      // the next call asks again
-        }
-        if (!before.isDone() || before.isCompletedExceptionally()) {
+        if (!before.isDone()) {
             return Found.UNKNOWN;
         }
+        if (before.isCompletedExceptionally()) {
+            asked.remove(player);                      // the next call asks again
+            long since = failingSince.computeIfAbsent(player, none -> clock.getAsLong());
+            return clock.getAsLong() - since < GIVE_UP_MILLIS ? Found.UNKNOWN : Found.UNTRACKED;
+        }
+        failingSince.remove(player);
         String then = before.join();
         if (then == null) {
             return ids(now).contains(paid(profile)) ? Found.NOT_MADE : Found.UNTRACKED;
@@ -183,7 +196,7 @@ public final class ItemMoves {
     }
 
     private CompletableFuture<String> noteOf(UUID player, UUID profile) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         asked.values().removeIf(one -> now - one.since() > ANSWER_MILLIS && one.note().isDone());
         Asked last = asked.get(player);
         if (last == null || !last.profile().equals(profile)) {

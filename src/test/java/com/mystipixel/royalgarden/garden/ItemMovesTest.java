@@ -348,6 +348,19 @@ class ItemMovesTest {
     }
 
     @Test
+    void afterMinutesOfFailuresTheGardenKeepsWhatItSays() {
+        profiles.before = CompletableFuture.failedFuture(new IllegalStateException("can't be asked"));
+        long[] now = {1_000_000};
+        ItemMoves moves = new ItemMoves(profiles, () -> now[0]);
+        UUID other = UUID.randomUUID();
+        assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"));
+        now[0] += 4 * 60_000;
+        assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"));
+        now[0] += 2 * 60_000;
+        assertEquals(ItemMoves.Found.UNTRACKED, moves.check(GARDEN, other, "m1"));
+    }
+
+    @Test
     void withNothingLeftToAskTheGardenKeepsWhatItSays() {
         collectedAndMoved(true);
         profiles.before.complete(null);

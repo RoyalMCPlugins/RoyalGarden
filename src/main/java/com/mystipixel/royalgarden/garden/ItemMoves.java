@@ -1,10 +1,15 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalskyblock.api.CoopPayoutEvent;
 import com.mystipixel.royalskyblock.api.RoyalSkyblockApi;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -22,7 +27,14 @@ import java.util.concurrent.CompletableFuture;
 public final class ItemMoves {
 
     /** What became of a move that was cut short. */
-    public enum Found { MADE, NOT_MADE, UNKNOWN }
+    public enum Found {
+        MADE,
+        NOT_MADE,
+        /** Not known yet; ask again. */
+        UNKNOWN,
+        /** Nothing can tell any more: what the Garden says stands. */
+        UNTRACKED
+    }
 
     /** Where notes and inventories are saved; RoyalSkyblock outside tests. */
     public interface Profiles {
@@ -31,6 +43,12 @@ public final class ItemMoves {
 
         /** Blank if there is none, null while no profile is loaded for them. */
         @Nullable String note(UUID player);
+
+        /**
+         * The note saved with a profile the player is not on: blank if there is none, null if nothing is saved of that
+         * profile. Fails if it can't be read now. Completes on any thread.
+         */
+        CompletableFuture<String> noteOf(UUID player, UUID profile);
 
         /** False if notes can't be kept. */
         boolean setNote(UUID player, String value);
@@ -48,7 +66,14 @@ public final class ItemMoves {
     private static final int KEPT = 3 * MAX_OPEN;
     private static final String NOTE = "royalgarden:moves";
 
+    private static final long ANSWER_MILLIS = 60_000L;
+
     private final Profiles profiles;
+    private final Map<UUID, Asked> asked = new HashMap<>();
+
+    // the note of another profile of a player, good for a moment
+    private record Asked(UUID profile, CompletableFuture<String> note, long since) {
+    }
 
     public ItemMoves(Profiles profiles) {
         this.profiles = profiles;
@@ -67,6 +92,15 @@ public final class ItemMoves {
             @Override
             public @Nullable String note(UUID player) {
                 return noted ? RoyalSkyblockApi.profileNote(player, NOTE) : null;
+            }
+
+            @Override
+            public CompletableFuture<String> noteOf(UUID player, UUID profile) {
+                try {
+                    return RoyalSkyblockApi.profileNoteOf(player, profile, NOTE);
+                } catch (LinkageError older) {
+                    return CompletableFuture.completedFuture(null);
+                }
             }
 
             @Override
@@ -107,7 +141,7 @@ public final class ItemMoves {
         if (note == null) {
             return null;
         }
-        List<String> ids = new ArrayList<>(note.isBlank() ? List.of() : List.of(note.split(" ")));
+        List<String> ids = ids(note);
         String id = "m" + UUID.randomUUID().toString().substring(0, 8);
         ids.add(id);
         List<String> kept = ids.subList(Math.max(0, ids.size() - KEPT), ids.size());
@@ -116,14 +150,94 @@ public final class ItemMoves {
 
     /** @param profile the one the move was made on */
     public Found check(UUID garden, @Nullable UUID profile, String id) {
-        if (profile != null && !profile.equals(GardenOwners.profileOf(garden))) {
-            return Found.MADE;                         // the Garden is on another profile since, whose note can't tell
+        UUID player = GardenOwners.playerOf(garden);
+        String now = profiles.note(player);
+        if (profile == null || profile.equals(GardenOwners.profileOf(garden))) {
+            return now == null ? Found.UNKNOWN : ids(now).contains(id) ? Found.MADE : Found.NOT_MADE;
         }
-        String note = profiles.note(GardenOwners.playerOf(garden));
-        return note == null ? Found.UNKNOWN : List.of(note.split(" ")).contains(id) ? Found.MADE : Found.NOT_MADE;
+        // the Garden is on another profile since; the items stayed on the one from before, unless they were paid out
+        if (!profiles.hasNotes()) {
+            return Found.UNTRACKED;
+        }
+        if (now == null) {
+            return Found.UNKNOWN;
+        }
+        if (ids(now).contains(id)) {
+            return Found.MADE;
+        }
+        CompletableFuture<String> before = noteOf(player, profile);
+        if (before.isCompletedExceptionally()) {
+            asked.remove(player);                      // the next call asks again
+        }
+        if (!before.isDone() || before.isCompletedExceptionally()) {
+            return Found.UNKNOWN;
+        }
+        String then = before.join();
+        if (then == null) {
+            return ids(now).contains(paid(profile)) ? Found.NOT_MADE : Found.UNTRACKED;
+        }
+        List<String> ids = ids(then);
+        // a full note may have had the id once
+        return ids.contains(id) ? Found.MADE : ids.size() < KEPT ? Found.NOT_MADE : Found.UNTRACKED;
+    }
+
+    private CompletableFuture<String> noteOf(UUID player, UUID profile) {
+        long now = System.currentTimeMillis();
+        asked.values().removeIf(one -> now - one.since() > ANSWER_MILLIS && one.note().isDone());
+        Asked last = asked.get(player);
+        if (last == null || !last.profile().equals(profile)) {
+            last = new Asked(profile, profiles.noteOf(player, profile), now);
+            asked.put(player, last);
+        }
+        return last.note();
+    }
+
+    /**
+     * What the player had on a coop profile was just handed to them on the profile they are on, so what its note says
+     * is true of this one's items now.
+     *
+     * @param note null if it is not known
+     */
+    public void paidOut(UUID player, UUID coop, @Nullable String note) {
+        String now = profiles.note(player);
+        if (note == null || now == null) {
+            return;
+        }
+        Set<String> all = new LinkedHashSet<>(ids(now));
+        all.addAll(ids(note));
+        all.remove(paid(coop));
+        all.add(paid(coop));                           // so an id that is missing was never there
+        if (profiles.setNote(player, String.join(" ", all))) {
+            profiles.save(player);
+        }
+    }
+
+    /** As {@link #paidOut(UUID, UUID, String)}. */
+    public void paidOut(CoopPayoutEvent event) {
+        String note;
+        try {
+            note = event.getNote(NOTE);
+        } catch (LinkageError older) {
+            return;
+        }
+        paidOut(event.getPlayer().getUniqueId(), event.getFromProfile(), note);
+    }
+
+    private static String paid(UUID coop) {
+        return "p" + coop.toString().substring(0, 8);
+    }
+
+    private static List<String> ids(String note) {
+        return new ArrayList<>(note.isBlank() ? List.of() : List.of(note.split(" ")));
     }
 
     public CompletableFuture<Boolean> save(UUID player) {
         return profiles.save(player);
+    }
+
+    /** As {@link #save(UUID)} once {@code garden} is done, so the player's side is never saved for good without it. */
+    public CompletableFuture<Boolean> saveAfter(CompletableFuture<Void> garden, UUID player) {
+        return garden.handle((done, error) -> error == null).thenCompose(saved ->
+                saved ? profiles.save(player) : CompletableFuture.completedFuture(false));
     }
 }

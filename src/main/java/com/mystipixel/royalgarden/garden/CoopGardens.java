@@ -16,9 +16,11 @@ import org.bukkit.event.Listener;
 public final class CoopGardens implements Listener {
 
     private final GardenOwners owners;
+    private final ItemMoves moves;
 
-    public CoopGardens(GardenOwners owners) {
+    public CoopGardens(GardenOwners owners, ItemMoves moves) {
         this.owners = owners;
+        this.moves = moves;
     }
 
     /** Whether this host has the events. */
@@ -36,6 +38,7 @@ public final class CoopGardens implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPayout(CoopPayoutEvent event) {
+        moves.paidOut(event);                          // first: the Garden may be settled right away
         owners.paidOut(event.getPlayer().getUniqueId(), event.getFromProfile(), event.getToProfile());
     }
 

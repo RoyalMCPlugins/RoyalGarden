@@ -518,7 +518,7 @@ run `/garden storage export`, set `storage.type: local` and restart. Do that bef
 RoyalGarden too: older versions only know files. `/garden storage` shows where Gardens are saved.
 
 **If the database can't be reached**, players keep their Garden and what they do in it is kept on this server and
-sent later, also after a restart. Buying, claiming and rewards stop after about ten seconds until it is back. A server
+sent later, also after a restart. Buying, claiming and rewards stop within about three seconds until it is back. A server
 that is cut off for more than a minute and a half loses its Gardens to any other server that needs them; what it could
 not send by then is kept in `unsent/refused/` and not used.
 

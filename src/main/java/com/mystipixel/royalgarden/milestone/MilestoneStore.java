@@ -1,19 +1,17 @@
 package com.mystipixel.royalgarden.milestone;
 
-import com.mystipixel.royalgarden.garden.YamlWriter;
+import com.mystipixel.royalgarden.storage.GardenRecords;
+import com.mystipixel.royalgarden.storage.GardenRecords.Kind;
 import com.mystipixel.royalgarden.garden.PeekCache;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -22,9 +20,8 @@ import java.util.logging.Logger;
  */
 public final class MilestoneStore {
 
-    private final File dir;
+    private final GardenRecords records;
     private final Logger logger;
-    private final YamlWriter writer;
     private final Map<UUID, Map<String, Long>> totals = new ConcurrentHashMap<>();
     private final PeekCache<Map<String, Long>> peeked = new PeekCache<>();
     // player -> crop -> highest tier paid, so changed tiers pay none twice and skip none
@@ -33,22 +30,19 @@ public final class MilestoneStore {
     private final Set<UUID> dirty = ConcurrentHashMap.newKeySet();
     private final Set<UUID> unreadable = ConcurrentHashMap.newKeySet();
 
-    public MilestoneStore(File dataFolder, Logger logger, YamlWriter writer) {
-        this.dir = new File(dataFolder, "milestones");
+    public MilestoneStore(GardenRecords records, Logger logger) {
+        this.records = records;
         this.logger = logger;
-        this.writer = writer;
-        if (!dir.exists() && !dir.mkdirs()) {
-            logger.warning("Could not create " + dir + "; milestones will not persist.");
-        }
-    }
-
-    private File fileFor(UUID player) {
-        return new File(dir, player + ".yml");
     }
 
     /** Read from disk the first time. */
     public Map<String, Long> totals(UUID player) {
-        return totals.computeIfAbsent(player, id -> read(id, true));
+        Map<String, Long> loaded = totals.get(player);
+        if (loaded != null) {
+            return loaded;
+        }
+        // not kept: another server may have it, so what is read later must be fresh
+        return records.ready(player) ? totals.computeIfAbsent(player, id -> read(id, true)) : new ConcurrentHashMap<>();
     }
 
     /**
@@ -57,11 +51,19 @@ public final class MilestoneStore {
      */
     public Map<String, Long> peek(UUID player) {
         Map<String, Long> loaded = totals.get(player);
-        return loaded != null ? loaded : peeked.get(player, id -> read(id, false));
+        if (loaded != null) {
+            return loaded;
+        }
+        return records.known(player) ? peeked.get(player, id -> read(id, false)) : Map.of();
     }
 
     public long total(UUID player, String crop) {
         return totals(player).getOrDefault(crop, 0L);
+    }
+
+    /** Whether anything may be paid out for it now; see {@link GardenRecords#mayPay}. */
+    public boolean mayPay(UUID player) {
+        return records.mayPay(player);
     }
 
     /** Returns the new total. */
@@ -94,39 +96,32 @@ public final class MilestoneStore {
 
     /** The file is moved aside, not deleted. */
     public void reset(UUID player) {
+        if (!records.ready(player)) {
+            return;
+        }
         totals.put(player, new ConcurrentHashMap<>());
         paid.remove(player);
         unreadable.remove(player);
-        File file = fileFor(player);
-        writer.flush(file.toPath());
-        if (file.exists() && !file.renameTo(new File(dir, player + ".yml.reset-" + System.currentTimeMillis()))) {
-            logger.warning("Could not move " + file + " aside.");
-        }
+        records.reset(Kind.MILESTONES, player);
         dirty.add(player);
     }
 
     // keep: for good, rather than for a look at them
     private Map<String, Long> read(UUID player, boolean keep) {
         Map<String, Long> out = new ConcurrentHashMap<>();
-        File file = fileFor(player);
-        if (!writer.exists(file)) {
-            return out;
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
+        YamlConfiguration yaml;
         try {
-            writer.load(yaml, file);
+            yaml = GardenRecords.parse(keep ? records.load(Kind.MILESTONES, player) : records.peek(Kind.MILESTONES, player));
+            if (yaml == null) {
+                return out;
+            }
         } catch (IOException | InvalidConfigurationException broken) {
             if (!keep) {
                 return out;
             }
-            File aside = new File(dir, player + ".yml.broken-" + System.currentTimeMillis());
-            try {
-                Files.copy(file.toPath(), aside.toPath());
-            } catch (IOException copyFailed) {
-                logger.log(Level.WARNING, "Could not copy " + file + " aside", copyFailed);
-            }
+            String aside = records.keepBroken(Kind.MILESTONES, player);
             logger.severe("Milestones for " + player + " could not be read (" + broken.getMessage() + "); a copy "
-                    + "is at " + aside.getName() + " and they will not be saved until fixed or reset.");
+                    + "is at " + aside + " and they will not be saved until fixed or reset.");
             unreadable.add(player);
             return out;
         }
@@ -149,15 +144,35 @@ public final class MilestoneStore {
 
     /** Only if they have unsaved progress. */
     public void save(UUID player) {
-        if (!dirty.remove(player)) {
-            return;
+        if (dirty.remove(player)) {
+            String text = text(player);
+            if (text != null) {
+                records.write(Kind.MILESTONES, player, text, () -> dirty.add(player));
+            }
         }
-        if (unreadable.contains(player)) {
-            return;
+    }
+
+    /** Before something is paid. Returns false, with everything still to be saved, if it couldn't be. */
+    public boolean saveNow(UUID player) {
+        String text = text(player);
+        if (text == null) {
+            return false;
         }
+        try {
+            records.writeNow(Kind.MILESTONES, player, text);
+            dirty.remove(player);
+            return true;
+        } catch (IOException failed) {
+            logger.warning("Milestones for " + player + " could not be saved: " + failed.getMessage());
+            return false;
+        }
+    }
+
+    // null if there is nothing that may be saved
+    private String text(UUID player) {
         Map<String, Long> values = totals.get(player);
-        if (values == null) {
-            return;
+        if (values == null || unreadable.contains(player)) {
+            return null;
         }
         YamlConfiguration yaml = new YamlConfiguration();
         for (Map.Entry<String, Long> entry : values.entrySet()) {
@@ -166,7 +181,7 @@ public final class MilestoneStore {
         for (Map.Entry<String, Integer> entry : paid.getOrDefault(player, Map.of()).entrySet()) {
             yaml.set("tiers-paid." + entry.getKey(), entry.getValue());
         }
-        writer.write(fileFor(player).toPath(), yaml.saveToString(), () -> dirty.add(player));
+        return yaml.saveToString();
     }
 
     public void saveAll() {

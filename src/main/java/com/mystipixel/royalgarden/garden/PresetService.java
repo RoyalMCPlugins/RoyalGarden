@@ -25,7 +25,7 @@ public final class PresetService {
     /** Skips the per-plot cooldown between rebuilds, for staff setting up showcase Gardens. */
     public static final String BYPASS_COOLDOWN = "royalgarden.bypass.cooldown";
 
-    private record Armed(int px, int pz, String id, long until) {
+    private record Armed(UUID garden, int px, int pz, String id, long until) {
     }
 
     private final GardenConfig config;
@@ -149,12 +149,17 @@ public final class PresetService {
             return false;
         }
 
+        if (!worlds.mayPay(garden)) {
+            messages.send(player, "storage-busy");
+            return false;
+        }
+
         long now = System.currentTimeMillis();
         Armed pending = armed.get(player.getUniqueId());
-        boolean confirmed = pending != null && pending.px() == px && pending.pz() == pz
+        boolean confirmed = pending != null && pending.garden().equals(garden) && pending.px() == px && pending.pz() == pz
                 && pending.id().equals(entry.id()) && pending.until() >= now;
         if (!confirmed && config.confirmMillis() > 0) {
-            armed.put(player.getUniqueId(), new Armed(px, pz, entry.id(), now + config.confirmMillis()));
+            armed.put(player.getUniqueId(), new Armed(garden, px, pz, entry.id(), now + config.confirmMillis()));
             messages.send(player, "presets-confirm", "%preset%", name, "%plot%", plot,
                     "%cost%", display(entry.cost()), "%time%", Durations.format(config.confirmMillis()));
             return false;
@@ -183,15 +188,15 @@ public final class PresetService {
     }
 
     /**
-     * Pays back what the player is owed for rebuilds that failed or could not be resumed, on the profile that
-     * paid. Taken off the Garden's file first, so a crash can never pay it twice.
+     * Pays back what the player is owed for rebuilds that failed or could not be resumed. If the Garden went to
+     * another profile since, that one gets it, unless it is Ironman, which takes nothing from other profiles. Taken off the Garden's file first, so a crash can never pay it twice.
      */
     public void settle(Player player, UUID garden) {
         if (player == null || !garden.equals(GardenOwners.of(player))) {
             return;                                    // paid when they are next on that Garden
         }
         GardenState state = worlds.state(garden);
-        if (state.owed().isEmpty() || state.readOnly()) {
+        if (state.owed().isEmpty() || state.readOnly() || !worlds.mayPay(garden)) {
             return;
         }
         UUID profile = GardenOwners.profileOf(garden);
@@ -202,7 +207,8 @@ public final class PresetService {
                 logger.warning(player.getName() + " is owed " + owed.cost().amount() + " " + owed.cost().currency()
                         + " for a plot rebuild, but that currency is not set up any more; kept until it is.");
                 keep.add(owed);
-            } else if (owed.profile() == null || owed.profile().equals(profile)) {
+            } else if (owed.profile() == null || owed.profile().equals(profile)
+                    || !com.mystipixel.royalgarden.visitor.VisitorBazaar.blocked(player)) {
                 pay.add(owed);
             } else {
                 keep.add(owed);

@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.config;
 
+import com.mystipixel.royalgarden.storage.LocalRecords;
 import com.mystipixel.royalgarden.garden.YamlWriter;
 import com.mystipixel.royalgarden.level.LevelConfig;
 import com.mystipixel.royalgarden.milestone.MilestoneConfig;
@@ -57,7 +58,7 @@ class BrokenFileTest {
     void theHighestTierPaidIsRemembered() {
         UUID garden = UUID.randomUUID();
         YamlWriter writer = new YamlWriter(LOGGER);
-        MilestoneStore store = new MilestoneStore(data.toFile(), LOGGER, writer);
+        MilestoneStore store = new MilestoneStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         assertEquals(3, store.paidTier(garden, "wheat", 3), "nothing recorded: what the old total had reached");
         store.add(garden, "wheat", 500);
         store.setPaidTier(garden, "wheat", 4);
@@ -65,7 +66,7 @@ class BrokenFileTest {
         writer.close();
 
         writer = new YamlWriter(LOGGER);
-        store = new MilestoneStore(data.toFile(), LOGGER, writer);
+        store = new MilestoneStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         assertEquals(4, store.paidTier(garden, "wheat", 0));
         assertEquals(500, store.total(garden, "wheat"));
         writer.close();
@@ -78,7 +79,7 @@ class BrokenFileTest {
         MilestoneConfig config = new MilestoneConfig(data.toFile(), LOGGER);
         MilestoneCrop crop = config.crop("nether wart");
         YamlWriter writer = new YamlWriter(LOGGER);
-        MilestoneStore store = new MilestoneStore(data.toFile(), LOGGER, writer);
+        MilestoneStore store = new MilestoneStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         MilestoneService service = new MilestoneService(config, store, null);
         UUID garden = UUID.randomUUID();
         store.add(garden, crop.id(), 250);

@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.storage.LocalRecords;
 import com.mystipixel.royalskyblock.currency.Cost;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,7 +33,7 @@ class GardenStoreSaveTest {
     @Test
     void saveReportsWhetherTheFileWasWritten() throws IOException {
         YamlWriter writer = new YamlWriter(LOGGER);
-        GardenStore store = new GardenStore(data.toFile(), LOGGER, writer);
+        GardenStore store = new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         GardenState state = store.get(UUID.randomUUID());
         assertTrue(store.save(state));
 
@@ -45,14 +46,14 @@ class GardenStoreSaveTest {
     void whatWasPaidForARebuildSurvivesARestartUntilItIsPaidBack() {
         UUID id = UUID.randomUUID();
         YamlWriter writer = new YamlWriter(LOGGER);
-        GardenState state = new GardenStore(data.toFile(), LOGGER, writer).get(id);
+        GardenState state = new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER).get(id);
         GardenState.Owed payment = new GardenState.Owed(UUID.randomUUID(), new Cost("coins", 5000));
         state.setPaid(1, 2, payment);
         state.setLastApplied(1, 2, 99);
         state.debrisTypes().add("OAK_LEAVES");
-        assertTrue(new GardenStore(data.toFile(), LOGGER, writer).save(state));
+        assertTrue(new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER).save(state));
 
-        GardenStore restarted = new GardenStore(data.toFile(), LOGGER, writer);
+        GardenStore restarted = new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER);
         GardenState read = restarted.get(id);
         assertTrue(read.debrisTypes().contains("OAK_LEAVES"));
         assertEquals(List.of(), read.owed());
@@ -63,7 +64,7 @@ class GardenStoreSaveTest {
         restarted.save(read);
 
         assertEquals(List.of(payment),
-                new GardenStore(data.toFile(), LOGGER, writer).get(id).owed());
+                new GardenStore(new LocalRecords(data.toFile(), LOGGER, writer), LOGGER).get(id).owed());
         writer.close();
     }
 

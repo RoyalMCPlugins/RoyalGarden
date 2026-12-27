@@ -1,5 +1,7 @@
 package com.mystipixel.royalgarden.upgrade;
 
+import com.mystipixel.royalgarden.garden.YamlWriter;
+import com.mystipixel.royalgarden.storage.LocalRecords;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,7 +21,8 @@ class UpgradeStoreSaveTest {
 
     @Test
     void failedSaveLeavesTheLevelAsItWas() {
-        UpgradeStore store = new UpgradeStore(data.toFile(), Logger.getLogger("test"));
+        UpgradeStore store = new UpgradeStore(new LocalRecords(data.toFile(), Logger.getLogger("test"),
+                new YamlWriter(Logger.getLogger("test"))), Logger.getLogger("test"));
         UUID player = UUID.randomUUID();
         assertTrue(store.set(player, "wheat", 1));
         assertEquals(1, store.level(player, "wheat"));

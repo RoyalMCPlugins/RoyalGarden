@@ -1,5 +1,6 @@
 package com.mystipixel.royalgarden.garden;
 
+import com.mystipixel.royalgarden.storage.LocalRecords;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,7 +42,8 @@ class GardenArchiveTest {
                     }
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
-        return new GardenArchive(folder, service, Logger.getLogger("test"));
+        Logger logger = Logger.getLogger("test");
+        return new GardenArchive(folder, new LocalRecords(folder, logger, new YamlWriter(logger)), service, logger);
     }
 
     private void store(String name, String contents) throws Exception {
@@ -81,7 +83,7 @@ class GardenArchiveTest {
         store("gardens", "xp: 5");
         GardenArchive archive = archive(Map.of(GardenWorlds.worldName(GARDEN), WORLD));
         File kept = archive.keep(GARDEN, "someone", "test");
-        archive.removeFiles(GARDEN);
+        archive.removeRecords(GARDEN);
         assertFalse(new File(folder, "gardens/" + GARDEN + ".yml").exists());
         assertTrue(new File(kept, "gardens.yml").exists());
         assertArrayEquals(WORLD, Files.readAllBytes(new File(kept, "world.slime").toPath()));

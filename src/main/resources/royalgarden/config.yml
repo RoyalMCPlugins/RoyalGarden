@@ -15,6 +15,26 @@ layout:
   plot-size: 96      # blocks per plot side, 32-512
   ground-y: 100      # surface height
 
+# Where Gardens are saved: plots, levels, milestones, visitors, upgrades, the Composter, pests, and which
+# profile each belongs to. Needs a restart. (Garden worlds are kept by RoyalSkyblock, wherever its own
+# world.slime-data-source says.)
+storage:
+  # local   files in this folder, as always
+  # mysql   a MySQL or MariaDB database, which several servers can share
+  # The first start with mysql moves this server's Gardens into the database and keeps the files, renamed to
+  # .migrated. To go back: /garden storage export, then local again.
+  type: local
+  # Use the login in RoyalSkyblock's config.yml (its storage.mysql block, whatever its own storage.type is).
+  # false = the block below.
+  use-royalskyblock-login: true
+  mysql:
+    host: localhost
+    port: 3306
+    database: royalgarden
+    username: root
+    password: ""
+    properties: "useSSL=false&characterEncoding=utf8&allowPublicKeyRetrieval=true"
+
 generation:
   # Block writes per tick across ALL Gardens together. Lower it if contest
   # openings (lots of new Gardens at once) cost TPS; raise it on a strong box.

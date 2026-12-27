@@ -125,7 +125,8 @@ public final class GardenProtection implements Listener {
         if (!GardenWorlds.isGarden(world) || player.hasPermission(BYPASS)) {
             return null;
         }
-        if (!GardenOwners.owns(player, world) && !config.visitorsCanBuild()) {
+        if (!GardenOwners.owns(player, world)
+                && (!config.visitorsCanBuild() || GardenOwners.isOnAnotherProfile(player, world))) {
             return "deny-visitor";
         }
         if (config.protect("floor") && block.getY() <= GardenLayout.floorY()) {
@@ -299,7 +300,9 @@ public final class GardenProtection implements Listener {
                 && GardenLayout.isCentre(GardenLayout.plotAt(block.getX()), GardenLayout.plotAt(block.getZ()))
                 && block.getY() > GardenLayout.floorY();
         boolean allowed = farmhouseDoor || config.interactAllowed().contains(block.getType());
-        if ((visitor && !config.visitorsCanInteract() && !allowed) || (isProtected(block) && !allowed)) {
+        boolean mayInteract = config.visitorsCanInteract()
+                && !GardenOwners.isOnAnotherProfile(player, block.getWorld());
+        if ((visitor && !mayInteract && !allowed) || (isProtected(block) && !allowed)) {
             event.setUseInteractedBlock(Event.Result.DENY);
             if (event.getItem() == null || !event.getItem().getType().isEdible()) {
                 event.setUseItemInHand(Event.Result.DENY);

@@ -121,6 +121,10 @@ public final class UpgradeService {
             currency.refuse(player, cost);
             return;
         }
+        if (!store.mayPay(owner)) {
+            messages.send(player, "storage-busy");
+            return;
+        }
         currency.pay(player, cost, Purchases.Kind.CROP_UPGRADE, crop.id(), payment -> {
             switch (payment) {
                 case SHORT -> messages.send(player, "upgrade-cannot-afford", placeholders(owner, crop));

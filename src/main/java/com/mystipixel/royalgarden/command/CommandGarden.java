@@ -8,8 +8,11 @@ import com.mystipixel.royalgarden.garden.ClearingService;
 import com.mystipixel.royalgarden.garden.Farmhouse;
 import com.mystipixel.royalgarden.garden.GardenBuilder;
 import com.mystipixel.royalgarden.garden.GardenLayout;
+import com.mystipixel.royalgarden.garden.GardenHolds;
 import com.mystipixel.royalgarden.garden.GardenOwners;
 import com.mystipixel.royalgarden.garden.RewardCommands;
+import com.mystipixel.royalgarden.garden.SharedGardens;
+import com.mystipixel.royalgarden.storage.DatabaseRecords;
 import com.mystipixel.royalgarden.garden.GardenState;
 import com.mystipixel.royalgarden.garden.GardenWorlds;
 import com.mystipixel.royalgarden.garden.PresetLibrary;
@@ -38,9 +41,12 @@ import org.bukkit.entity.Player;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
@@ -62,7 +68,7 @@ public final class CommandGarden extends PluginCommand {
 
     private static final List<String> VERBS = List.of("capture", "apply", "flat", "bedrock", "default",
             "delete", "presets", "reload", "reset", "unlock", "lock", "clear", "farmhouse", "visit", "info",
-            "profiles", "move", "milestones", "milestone", "xp", "level", "visitors", "visitor", "upgrades", "upgrade", "composter", "pests");
+            "profiles", "move", "storage", "milestones", "milestone", "xp", "level", "visitors", "visitor", "upgrades", "upgrade", "composter", "pests");
 
     private final GardenWorlds worlds;
     private final GardenOwners owners;
@@ -83,6 +89,14 @@ public final class CommandGarden extends PluginCommand {
     private PestMenu pestMenu;
     private ClearingService clearing;
     private GardenVisits visits;
+    // storage.type: mysql; null for files
+    private SharedGardens shared;
+    // players who never were on this server, by name in lower case; see lookingUp
+    private final Map<String, UUID> elsewhere = new HashMap<>();
+
+    // They act on one player's Garden, which this server may have to fetch first. move and profiles see to it themselves.
+    private static final java.util.Set<String> ON_A_GARDEN = java.util.Set.of("reset", "unlock", "lock", "clear", "visit",
+            "info", "milestones", "milestone", "xp", "level", "visitor", "upgrade", "composter", "pests");
 
     public CommandGarden(EcoPlugin plugin, String name, GardenWorlds worlds, GardenOwners owners,
                          Messages messages,
@@ -124,6 +138,10 @@ public final class CommandGarden extends PluginCommand {
         this.visits = visits;
     }
 
+    public void setShared(SharedGardens shared) {
+        this.shared = shared;
+    }
+
     public void setClearing(ClearingService clearing) {
         this.clearing = clearing;
     }
@@ -145,7 +163,11 @@ public final class CommandGarden extends PluginCommand {
     private void console(CommandSender sender, List<String> args) {
         String verb = args.isEmpty() ? "" : args.get(0).toLowerCase(Locale.ROOT);
         String arg = args.size() > 1 ? args.get(1) : null;
+        if (fetching(sender, verb, arg, () -> console(sender, args))) {
+            return;
+        }
         switch (verb) {
+            case "storage" -> storage(sender, arg);
             case "xp" -> xp(sender, args);
             case "level" -> showLevel(sender, arg);
             case "milestone" -> setMilestone(sender, args);
@@ -267,6 +289,7 @@ public final class CommandGarden extends PluginCommand {
             if (args.size() == 2) {
                 switch (verb) {
                     case "farmhouse" -> options.addAll(List.of("set", "unset"));
+                    case "storage" -> options.addAll(List.of("import", "export"));
                     case "apply", "default", "delete" -> {
                         options.addAll(worlds.presets().ids());
                         if (verb.equals("apply")) {
@@ -291,6 +314,8 @@ public final class CommandGarden extends PluginCommand {
                         options.add(held.name() != null ? held.name().replace(' ', '_') : held.shortId());
                     }
                 }
+            } else if (verb.equals("move") && args.size() == 5) {
+                options.add("confirm");
             } else if (args.size() == 4 && verb.equals("visitor") && args.get(2).equalsIgnoreCase("add")
                     && visitors != null) {
                 for (VisitorType type : visitors.config().visitors()) {
@@ -353,8 +378,12 @@ public final class CommandGarden extends PluginCommand {
         String verb = args.get(0).toLowerCase(Locale.ROOT);
         String arg = args.size() > 1 ? args.get(1) : null;
         PresetLibrary presets = worlds.presets();
+        if (fetching(player, verb, arg, () -> admin(player, args))) {
+            return;
+        }
 
         switch (verb) {
+            case "storage" -> storage(player, arg);
             case "capture" -> inGarden(player, world -> capture(player, world, lower(arg)));
             case "apply" -> {
                 if (arg == null) {
@@ -403,6 +432,102 @@ public final class CommandGarden extends PluginCommand {
             case "composter" -> composter(player, args);
             case "pests" -> pests(player, args);
             default -> messages.send(player, "admin-help");
+        }
+    }
+
+    // Whether the command has to wait for the Garden it is about; it is run again once that is here, or the sender is
+    // told why it can't be had.
+    private boolean fetching(CommandSender sender, String verb, String typed, Runnable again) {
+        boolean onGarden = ON_A_GARDEN.contains(verb);
+        if (shared == null || typed == null || !onGarden && !verb.equals("profiles") && !verb.equals("move")) {
+            return false;
+        }
+        if (!owners.isOpen()) {
+            messages.send(sender, "admin-garden-unavailable", "%player%", typed);
+            return true;
+        }
+        if (lookingUp(sender, typed.split(":", 2)[0], again)) {
+            return true;
+        }
+        if (!onGarden) {
+            return false;
+        }
+        Target target = target(sender, typed);
+        if (target == null) {
+            return true;
+        }
+        if (shared.records().ready(target.garden())) {
+            return false;
+        }
+        shared.holds().take(target.garden()).whenComplete((claim, error) -> {
+            if (claim instanceof DatabaseRecords.Claim.Ours && shared.records().ready(target.garden())) {
+                RewardCommands.duringCommand(again);
+            } else if (claim instanceof DatabaseRecords.Claim.Elsewhere elsewhere) {
+                messages.send(sender, "admin-garden-elsewhere", "%player%", target.name(), "%server%",
+                        elsewhere.server());
+            } else {
+                if (error != null) {
+                    getPlugin().getLogger().warning("The Garden of " + target.name() + " could not be read: "
+                            + error.getMessage());
+                }
+                messages.send(sender, "admin-garden-unavailable", "%player%", target.name());
+            }
+        });
+        return true;
+    }
+
+    // Someone who only ever played on the other servers is not known by name here, so their id is asked for first.
+    private boolean lookingUp(CommandSender sender, String name, Runnable again) {
+        if (known(name) != null) {
+            return false;
+        }
+        CompletableFuture<UUID> found = CompletableFuture.supplyAsync(() -> Bukkit.getPlayerUniqueId(name));
+        shared.holds().onMain(found).whenComplete((id, error) -> {
+            if (id == null || GardenOwners.allOf(id).isEmpty()) {
+                messages.send(sender, "admin-unknown-player", "%player%", name);
+                return;
+            }
+            elsewhere.put(name.toLowerCase(Locale.ROOT), id);
+            RewardCommands.duringCommand(again);
+        });
+        return true;
+    }
+
+    // /garden storage [import|export]
+    private void storage(CommandSender sender, String action) {
+        if (shared == null) {
+            messages.send(sender, "admin-storage-local");
+            return;
+        }
+        if (action == null) {
+            messages.send(sender, "admin-storage-status", "%database%", shared.settings().database().where(),
+                    "%server%", shared.settings().server(), "%held%", String.valueOf(shared.records().held().size()));
+            messages.send(sender, "admin-storage-usage");
+            return;
+        }
+        switch (action.toLowerCase(Locale.ROOT)) {
+            case "import" -> {
+                messages.send(sender, "admin-storage-working");
+                shared.importFiles().whenComplete((done, error) -> {
+                    if (error != null) {
+                        messages.send(sender, "admin-storage-failed", "%error%", String.valueOf(error.getMessage()));
+                    } else {
+                        messages.send(sender, "admin-storage-imported", "%count%", String.valueOf(done.added()),
+                                "%skipped%", String.valueOf(done.skipped().size()));
+                    }
+                });
+            }
+            case "export" -> {
+                messages.send(sender, "admin-storage-working");
+                shared.export().whenComplete((count, error) -> {
+                    if (error != null) {
+                        messages.send(sender, "admin-storage-failed", "%error%", String.valueOf(error.getMessage()));
+                    } else {
+                        messages.send(sender, "admin-storage-exported", "%count%", String.valueOf(count));
+                    }
+                });
+            }
+            default -> messages.send(sender, "admin-storage-usage");
         }
     }
 
@@ -568,14 +693,20 @@ public final class CommandGarden extends PluginCommand {
 
     // Null (with a message) if nobody of that name is known here.
     private OfflinePlayer player(CommandSender sender, String name) {
-        OfflinePlayer found = Bukkit.getPlayerExact(name);
-        if (found == null) {
-            found = Bukkit.getOfflinePlayerIfCached(name);
-        }
+        OfflinePlayer found = known(name);
         if (found == null) {
             messages.send(sender, "admin-unknown-player", "%player%", name);
         }
         return found;
+    }
+
+    private OfflinePlayer known(String name) {
+        OfflinePlayer found = Bukkit.getPlayerExact(name);
+        if (found == null) {
+            found = Bukkit.getOfflinePlayerIfCached(name);
+        }
+        UUID id = found == null ? elsewhere.get(name.toLowerCase(Locale.ROOT)) : null;
+        return id == null ? found : Bukkit.getOfflinePlayer(id);
     }
 
     // One of a player's profiles, by name or the start of its id. Null (with a message) if none fits.
@@ -606,6 +737,14 @@ public final class CommandGarden extends PluginCommand {
         List<GardenOwners.Held> all = GardenOwners.heldBy(found.getUniqueId());
         if (all.isEmpty()) {
             messages.send(sender, "admin-no-garden", "%player%", who);
+            return;
+        }
+        boolean unread = false;                        // asks for every one of them
+        for (GardenOwners.Held held : all) {
+            unread |= shared != null && held.garden() != null && !shared.records().known(held.garden());
+        }
+        if (unread) {
+            messages.send(sender, "admin-profiles-loading", "%player%", who);
             return;
         }
         messages.send(sender, "admin-profiles-header", "%player%", who);
@@ -642,13 +781,34 @@ public final class CommandGarden extends PluginCommand {
         if (to == null) {
             return;
         }
-        if (from.garden() == null || !owners.assign(from.garden(), found.getUniqueId(), to.profile())) {
+        if (from.garden() == null) {
             messages.send(sender, "admin-move-failed", "%player%", who);
             return;
         }
-        messages.send(sender, "admin-moved", "%player%", who,
-                "%from%", from.name() != null ? from.name() : from.shortId(),
-                "%to%", to.name() != null ? to.name() : to.shortId());
+        // Ironman takes nothing from other profiles; when they trade places the other one gets a Garden too
+        for (GardenOwners.Held into : to.garden() == null ? List.of(to) : List.of(to, from)) {
+            boolean ironman = "ironman".equalsIgnoreCase(into.gamemode());
+            if ((ironman || into.gamemode() == null) && (args.size() < 5 || !args.get(4).equalsIgnoreCase("confirm"))) {
+                messages.send(sender, ironman ? "admin-move-ironman" : "admin-move-unknown", "%player%", who,
+                        "%profile%", into.name() != null ? into.name() : into.shortId());
+                return;
+            }
+        }
+        owners.move(from.garden(), found.getUniqueId(), to.profile()).whenComplete((moved, error) -> {
+            String server = GardenHolds.ElsewhereException.in(error);
+            if (server != null) {
+                messages.send(sender, "admin-garden-elsewhere", "%player%", who, "%server%", server);
+            } else if (error != null) {
+                getPlugin().getLogger().log(Level.WARNING, "Moving a Garden of " + who + " failed", error);
+                messages.send(sender, "admin-garden-unavailable", "%player%", who);
+            } else if (!moved) {
+                messages.send(sender, "admin-move-failed", "%player%", who);
+            } else {
+                messages.send(sender, "admin-moved", "%player%", who,
+                        "%from%", from.name() != null ? from.name() : from.shortId(),
+                        "%to%", to.name() != null ? to.name() : to.shortId());
+            }
+        });
     }
 
     private void reset(CommandSender sender, String name, boolean wipeWorld) {
@@ -1141,9 +1301,11 @@ public final class CommandGarden extends PluginCommand {
                 "%tier%", String.valueOf(crop.tierOf(Math.max(0, amount))));
     }
 
-    private void visit(Player player) {
+    /** To their own Garden; as soon as it is known and here, if it isn't yet. */
+    public void visit(Player player) {
         UUID garden = GardenOwners.ofOrTell(player);
         if (garden == null) {
+            owners.openOnArrival(player);
             return;
         }
         if (!worlds.isLoaded(garden)) {

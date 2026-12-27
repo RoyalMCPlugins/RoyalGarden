@@ -1,14 +1,15 @@
 package com.mystipixel.royalgarden.composter;
 
+import com.mystipixel.royalgarden.storage.GardenRecords;
+import com.mystipixel.royalgarden.storage.GardenRecords.Kind;
 import com.mystipixel.royalgarden.garden.PeekCache;
-import com.mystipixel.royalgarden.garden.YamlWriter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -24,6 +25,11 @@ import java.util.logging.Logger;
  */
 public final class ComposterStore {
 
+    /** Items on their way in or out: see {@link com.mystipixel.royalgarden.garden.ItemMoves}. */
+    record Move(What what, double amount, UUID profile) {
+        enum What { MATTER, FUEL, COLLECT }
+    }
+
     /** Mutable; save it through {@link #save} after changing it. */
     public static final class Data {
         private volatile double matter;
@@ -34,10 +40,24 @@ public final class ComposterStore {
         private volatile long made;
         private volatile long collected;
         private final Map<String, Integer> upgrades = new ConcurrentHashMap<>();
+        private final Map<String, Move> moves = new LinkedHashMap<>();
+        // the moves made since this was loaded
+        private final Set<String> begun = new HashSet<>();
+        int saving;
+
+        /** Moves of items that may not be saved with the player yet, oldest first. */
+        Map<String, Move> moves() {
+            return moves;
+        }
+
+        Set<String> begun() {
+            return begun;
+        }
 
         /** Nothing in it, made by it or bought for it. */
         public boolean untouched() {
-            return matter <= 0 && fuel <= 0 && stored <= 0 && made <= 0 && upgrades.values().stream().allMatch(n -> n <= 0);
+            return matter <= 0 && fuel <= 0 && stored <= 0 && made <= 0 && moves.isEmpty()
+                    && upgrades.values().stream().allMatch(n -> n <= 0);
         }
 
         public ComposterMath.State state() {
@@ -114,29 +134,30 @@ public final class ComposterStore {
         }
     }
 
-    private final File dir;
+    private final GardenRecords records;
     private final Logger logger;
-    private final YamlWriter writer;
     private final Map<UUID, Data> cache = new ConcurrentHashMap<>();
     private final PeekCache<Data> peeked = new PeekCache<>();
     private final Set<UUID> unreadable = ConcurrentHashMap.newKeySet();
 
-    public ComposterStore(File dataFolder, Logger logger, YamlWriter writer) {
-        this.dir = new File(dataFolder, "composter");
+    public ComposterStore(GardenRecords records, Logger logger) {
+        this.records = records;
         this.logger = logger;
-        this.writer = writer;
-        if (!dir.exists() && !dir.mkdirs()) {
-            logger.warning("Could not create " + dir + "; Composters will not persist.");
-        }
     }
 
-    private File fileFor(UUID player) {
-        return new File(dir, player + ".yml");
+    /** Whether anything may be charged or paid out for it now; see {@link GardenRecords#mayPay}. */
+    public boolean mayPay(UUID player) {
+        return records.mayPay(player);
     }
 
     /** Read from disk the first time. */
     public Data get(UUID player) {
-        return cache.computeIfAbsent(player, id -> read(id, true));
+        Data cached = cache.get(player);
+        if (cached != null) {
+            return cached;
+        }
+        // not kept: another server may have it, so what is read later must be fresh
+        return records.ready(player) ? cache.computeIfAbsent(player, id -> read(id, true)) : new Data();
     }
 
     /**
@@ -145,36 +166,36 @@ public final class ComposterStore {
      */
     public Data peek(UUID player) {
         Data cached = cache.get(player);
-        return cached != null ? cached : peeked.get(player, id -> read(id, false));
+        if (cached != null) {
+            return cached;
+        }
+        return records.known(player) ? peeked.get(player, id -> read(id, false)) : new Data();
     }
 
-    /** True if this player's file could not be read, so nothing of theirs may change. */
+    /** True if theirs could not be read, or another server has their Garden, so nothing of theirs may change. */
     public boolean readOnly(UUID player) {
+        if (!records.ready(player)) {
+            return true;
+        }
         get(player);
         return unreadable.contains(player);
     }
 
     private Data read(UUID player, boolean keep) {
         Data data = new Data();
-        File file = fileFor(player);
-        if (!writer.exists(file)) {
-            return data;
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
+        YamlConfiguration yaml;
         try {
-            writer.load(yaml, file);
+            yaml = GardenRecords.parse(keep ? records.load(Kind.COMPOSTER, player) : records.peek(Kind.COMPOSTER, player));
+            if (yaml == null) {
+                return data;
+            }
         } catch (IOException | InvalidConfigurationException broken) {
             if (!keep) {
                 return data;
             }
-            File aside = new File(dir, player + ".yml.broken-" + System.currentTimeMillis());
-            try {
-                Files.copy(file.toPath(), aside.toPath());
-            } catch (IOException copyFailed) {
-                logger.log(Level.WARNING, "Could not copy " + file + " aside", copyFailed);
-            }
+            String aside = records.keepBroken(Kind.COMPOSTER, player);
             logger.severe("The Composter of " + player + " could not be read (" + broken.getMessage()
-                    + "); a copy is at " + aside.getName() + " and it will not change until it is fixed.");
+                    + "); a copy is at " + aside + " and it will not change until it is fixed.");
             unreadable.add(player);
             return data;
         }
@@ -191,6 +212,17 @@ public final class ComposterStore {
                 data.setLevel(upgrade, levels.getInt(upgrade));
             }
         }
+        ConfigurationSection moves = yaml.getConfigurationSection("moves");
+        if (moves != null) {
+            for (String id : moves.getKeys(false)) {
+                try {
+                    data.moves.put(id, new Move(Move.What.valueOf(moves.getString(id + ".what")),
+                            moves.getDouble(id + ".amount"), UUID.fromString(moves.getString(id + ".profile"))));
+                } catch (RuntimeException malformed) {
+                    logger.warning("The Composter of " + player + ": ignoring malformed move '" + id + "'.");
+                }
+            }
+        }
         return data;
     }
 
@@ -201,7 +233,7 @@ public final class ComposterStore {
             return false;
         }
         try {
-            writer.writeNow(fileFor(player).toPath(), contents);
+            records.writeNow(Kind.COMPOSTER, player, contents);
             return true;
         } catch (IOException e) {
             logger.log(Level.SEVERE, "Could not save the Composter of " + player, e);
@@ -213,7 +245,7 @@ public final class ComposterStore {
     public void saveLater(UUID player) {
         String contents = snapshot(player);
         if (contents != null) {
-            writer.write(fileFor(player).toPath(), contents);
+            records.write(Kind.COMPOSTER, player, contents, null);
         }
     }
 
@@ -234,6 +266,11 @@ public final class ComposterStore {
         for (Map.Entry<String, Integer> entry : data.upgrades.entrySet()) {
             yaml.set("upgrades." + entry.getKey(), entry.getValue());
         }
+        data.moves.forEach((id, move) -> {
+            yaml.set("moves." + id + ".what", move.what().name());
+            yaml.set("moves." + id + ".amount", move.amount());
+            yaml.set("moves." + id + ".profile", String.valueOf(move.profile()));
+        });
         return yaml.saveToString();
     }
 
@@ -249,14 +286,13 @@ public final class ComposterStore {
 
     /** Admin: empties the Composter and its upgrades. The file is moved aside, not deleted. */
     public void reset(UUID player) {
+        if (!records.ready(player)) {
+            return;
+        }
         cache.put(player, new Data());
         unreadable.remove(player);
         peeked.forget(player);
-        File file = fileFor(player);
-        writer.flush(file.toPath());
-        if (file.exists() && !file.renameTo(new File(dir, player + ".yml.reset-" + System.currentTimeMillis()))) {
-            logger.warning("Could not move " + file + " aside.");
-        }
+        records.reset(Kind.COMPOSTER, player);
     }
 
     public void unload(UUID player) {

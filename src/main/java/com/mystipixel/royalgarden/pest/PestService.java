@@ -189,7 +189,7 @@ public final class PestService implements Listener {
     private void trap(Player player, UUID owner, PestStore.Data data, int plot, RandomGenerator random) {
         PestType type = VisitorMath.pickWeighted(config.eligible(Math.max(1, level.applyAsInt(owner))),
                 PestType::weight, random.nextDouble());
-        if (type == null) {
+        if (type == null || !store.mayPay(owner)) {
             return;
         }
         data.setTraps(plot, data.traps(plot) - 1);
@@ -259,6 +259,10 @@ public final class PestService implements Listener {
         Cost cost = config.toolCost(tool.key());
         if (GardenConfig.isUnavailable(cost)) {
             messages.send(player, "not-for-sale");
+            return false;
+        }
+        if (!store.mayPay(owner)) {
+            messages.send(player, "storage-busy");
             return false;
         }
         if (!money.canAfford(player, cost)) {
@@ -646,6 +650,10 @@ public final class PestService implements Listener {
         UUID id = GardenOwners.of(killer);
         if (id == null) {
             return;                                    // their profile is still loading
+        }
+        if (!store.mayPay(id)) {
+            messages.send(killer, "storage-busy");     // neither counted nor paid
+            return;
         }
         PestType type = config.pest(typeId);
         if (!store.readOnly(id)) {

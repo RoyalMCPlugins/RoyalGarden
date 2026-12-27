@@ -24,8 +24,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import java.util.logging.Level;
@@ -57,6 +59,7 @@ public final class VisitorService {
     private final Messages messages;
     private final Logger logger;
     private ItemMoves moves = ItemMoves.withHost();
+    private Function<UUID, CompletableFuture<Void>> gardenSaved = garden -> CompletableFuture.completedFuture(null);
     private boolean stopped;
     private Served served = (player, owner, visitor, count) -> GardenTriggers.visitorServed(player, owner, visitor, count);
     private ToIntFunction<UUID> level = owner -> 1;
@@ -112,6 +115,11 @@ public final class VisitorService {
 
     public int maxQueue(UUID owner) {
         return config.maxQueue(level(owner));
+    }
+
+    /** @param saved completes on the main thread once what was saved of a Garden so far is where it is kept */
+    public void setGardenSaved(Function<UUID, CompletableFuture<Void>> saved) {
+        this.gardenSaved = saved;
     }
 
     /** For tests: libreforge can't be loaded there. */
@@ -421,12 +429,11 @@ public final class VisitorService {
                 continue;
             }
             switch (moves.check(owner, taken.profile(), entry.getKey())) {
-                case MADE -> {
-                    if (!taken.profile().equals(GardenOwners.profileOf(owner))) {
-                        logger.warning("Garden " + owner + " of " + player.getName() + " changed profile before this was"
-                                + " settled, so it counts as done: " + taken);
-                    }
-                    data.begun().add(entry.getKey());  // done with once a save says so
+                case MADE -> data.begun().add(entry.getKey());  // done with once a save says so
+                case UNTRACKED -> {
+                    logger.warning("Garden " + owner + " of " + player.getName() + " changed profile before this was"
+                            + " settled, so it counts as done: " + taken);
+                    data.begun().add(entry.getKey());
                 }
                 case NOT_MADE -> {
                     data.taken().remove(entry.getKey());
@@ -446,7 +453,7 @@ public final class VisitorService {
     private void payOnceSaved(Player player, UUID owner, VisitorStore.Data data) {
         List<String> ids = List.copyOf(data.begun());
         data.saving++;
-        moves.save(player.getUniqueId()).thenAccept(saved -> {
+        moves.saveAfter(gardenSaved.apply(owner), player.getUniqueId()).thenAccept(saved -> {
             data.saving--;
             // someone who left meanwhile is paid when they are back
             if (saved && !stopped && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner)

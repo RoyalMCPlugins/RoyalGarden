@@ -6,6 +6,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Where a Garden's saved texts are kept: one YAML text per Garden and {@link Kind}. {@link LocalRecords} keeps them
@@ -64,6 +65,11 @@ public interface GardenRecords {
 
     /** Save before returning, for a caller that is about to move money or items. Throws if that isn't possible. */
     void writeNow(Kind kind, UUID garden, String text) throws IOException;
+
+    /** Completes, on any thread, once what was saved of the Garden so far is where it is kept; fails if it won't. */
+    default CompletableFuture<Void> sent(UUID garden) {
+        return CompletableFuture.completedFuture(null);
+    }
 
     /** Starts over: the saved text is put aside in a file, not lost. */
     void reset(Kind kind, UUID garden);

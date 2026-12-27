@@ -183,6 +183,26 @@ class DatabaseRecordsTest extends DatabaseTest {
     }
 
     @Test
+    void sentAnswersOnlyOnceTheDatabaseHasIt() throws Exception {
+        Wire wire = closing(new Wire(port()));
+        DatabaseRecords a = server("a", wire.port());
+        claimed(a, GARDEN);
+        a.writeNow(Kind.GARDEN, GARDEN, "xp: 1");
+        get(a.sent(GARDEN));
+        assertEquals("xp: 1", stored(Kind.GARDEN));
+        wire.cut();
+        a.writeNow(Kind.GARDEN, GARDEN, "xp: 2");
+        var sent = a.sent(GARDEN);
+        await("purchases stop although little time has passed", () -> !a.mayPay(GARDEN));
+        assertFalse(sent.isDone());
+        wire.mend();
+        get(sent);
+        assertEquals("xp: 2", stored(Kind.GARDEN));
+        a.release(GARDEN);
+        assertThrows(Exception.class, () -> get(a.sent(GARDEN)));
+    }
+
+    @Test
     void whatWasNotSentWhenTheServerDiedIsSentOnTheNextStart() throws Exception {
         Wire wire = closing(new Wire(port()));
         DatabaseRecords a = server("a", wire.port());

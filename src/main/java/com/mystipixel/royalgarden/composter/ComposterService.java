@@ -29,7 +29,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -54,6 +56,7 @@ public final class ComposterService {
     private final Logger logger;
     private XpSink xp = (owner, amount) -> { };
     private ItemMoves moves = ItemMoves.withHost();
+    private Function<UUID, CompletableFuture<Void>> gardenSaved = garden -> CompletableFuture.completedFuture(null);
     private boolean stopped;
 
     public ComposterService(ComposterConfig config, ComposterStore store, Messages messages, Purchases currency,
@@ -75,6 +78,11 @@ public final class ComposterService {
 
     public void setXp(XpSink xp) {
         this.xp = xp == null ? (owner, amount) -> { } : xp;
+    }
+
+    /** @param saved completes on the main thread once what was saved of a Garden so far is where it is kept */
+    public void setGardenSaved(Function<UUID, CompletableFuture<Void>> saved) {
+        this.gardenSaved = saved;
     }
 
     void setMoves(ItemMoves moves) {
@@ -177,12 +185,11 @@ public final class ComposterService {
                 continue;
             }
             switch (moves.check(owner, move.profile(), entry.getKey())) {
-                case MADE -> {
-                    if (!move.profile().equals(GardenOwners.profileOf(owner))) {
-                        logger.warning("Garden " + owner + " of " + player.getName() + " changed profile before this was"
-                                + " settled, so it counts as done: " + move);
-                    }
-                    data.begun().add(entry.getKey());  // done with once a save says so
+                case MADE -> data.begun().add(entry.getKey());  // done with once a save says so
+                case UNTRACKED -> {
+                    logger.warning("Garden " + owner + " of " + player.getName() + " changed profile before this was"
+                            + " settled, so it counts as done: " + move);
+                    data.begun().add(entry.getKey());
                 }
                 case NOT_MADE -> {
                     data.moves().remove(entry.getKey());
@@ -208,7 +215,7 @@ public final class ComposterService {
     private void finishOnceSaved(Player player, UUID owner, ComposterStore.Data data) {
         List<String> ids = List.copyOf(data.begun());
         data.saving++;
-        moves.save(player.getUniqueId()).thenAccept(saved -> {
+        moves.saveAfter(gardenSaved.apply(owner), player.getUniqueId()).thenAccept(saved -> {
             data.saving--;
             // someone who left meanwhile gets the rest when they are back
             if (saved && !stopped && owner.equals(GardenOwners.of(player)) && !store.readOnly(owner)

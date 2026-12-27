@@ -580,6 +580,12 @@ public final class RoyalGardenExtension extends Extension {
         this.composterConfig = new ComposterConfig(data, getLogger(), milestoneConfig);
         this.composter = new ComposterService(composterConfig, new ComposterStore(records, getLogger()), messages,
                 purchases, getLogger());
+        if (shared != null) {
+            // the player is saved after the Garden, which other servers read from the database
+            GardenHolds holds = shared.holds();
+            visitors.setGardenSaved(garden -> holds.onMain(holds.records().sent(garden)));
+            composter.setGardenSaved(garden -> holds.onMain(holds.records().sent(garden)));
+        }
         composter.setXp((owner, amount) -> levels.give(owner, amount, "level-source-composter"));
         ComposterMenu composterMenu = new ComposterMenu(composter, messages, menu::open);
         menu.setComposter(composterMenu::open);
@@ -885,7 +891,7 @@ public final class RoyalGardenExtension extends Extension {
         });
         gardens.async(() -> copies.prune(days));
         if (CoopGardens.supported()) {
-            this.coopGardens = new CoopGardens(owners);
+            this.coopGardens = new CoopGardens(owners, com.mystipixel.royalgarden.garden.ItemMoves.withHost());
             Bukkit.getPluginManager().registerEvents(coopGardens, getPlugin());
         }
     }

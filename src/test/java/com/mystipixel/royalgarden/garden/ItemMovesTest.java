@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -291,17 +292,140 @@ class ItemMovesTest {
         served(0);
     }
 
-    @Test
-    void aGardenOnAnotherProfileSinceKeepsWhatItSays() {
+    // Killed after collecting 3 Compost, then the Garden went to another profile. Returns the note from before.
+    private String collectedAndMoved(boolean saved) {
         fill(3);
         composter.collect(player);
-        profiles.store();
+        if (saved) {
+            profiles.store();
+        }
         writer.close();
+        profiles.crash();
         boot();
+        String note = profiles.note(PLAYER);
         profiles.setNote(PLAYER, "");                  // the other profile's
         owners.when(() -> GardenOwners.profileOf(GARDEN)).thenReturn(UUID.randomUUID());
+        return note;
+    }
+
+    @Test
+    void aGardenOnAnotherProfileSinceAsksForTheNoteOfTheOneBefore() {
+        String note = collectedAndMoved(true);
+        composter.settle(player);
+        composter.settle(player);
+        assertEquals(1, profiles.read);
+        assertEquals(1, TestMoves.open(composter, GARDEN), "nothing is decided before the answer");
+        profiles.before.complete(note);
+        composter.settle(player);
+        profiles.answer(true);
+        composter(0, 0);
+        assertTrue(TestMoves.open(composter, GARDEN) == 0);
+    }
+
+    @Test
+    void whatWasNotSavedOnTheOtherProfileIsUndone() {
+        String note = collectedAndMoved(false);
+        composter.settle(player);
+        profiles.before.complete(note);
+        composter.settle(player);
+        composter(3, 0);
+        assertTrue(TestMoves.open(composter, GARDEN) == 0);
+    }
+
+    @Test
+    void aNoteThatCannotBeReadIsAskedForAgain() {
+        String note = collectedAndMoved(false);
+        composter.settle(player);
+        profiles.before.completeExceptionally(new IllegalStateException("no database"));
         composter.settle(player);
         composter(0, 0);
+        profiles.before = new CompletableFuture<>();
+        composter.settle(player);
+        profiles.before.complete(note);
+        composter.settle(player);
+        assertEquals(2, profiles.read);
+        composter(3, 0);
+    }
+
+    @Test
+    void afterMinutesOfFailuresTheGardenKeepsWhatItSays() {
+        profiles.before = CompletableFuture.failedFuture(new IllegalStateException("can't be asked"));
+        long[] now = {1_000_000};
+        ItemMoves moves = new ItemMoves(profiles, () -> now[0]);
+        UUID other = UUID.randomUUID();
+        assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"));
+        now[0] += 4 * 60_000;
+        assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"));
+        now[0] += 2 * 60_000;
+        assertEquals(ItemMoves.Found.UNTRACKED, moves.check(GARDEN, other, "m1"));
+        now[0] += 60 * 60_000;
+        assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"), "another time, another outage");
+    }
+
+    @Test
+    void withNothingLeftToAskTheGardenKeepsWhatItSays() {
+        collectedAndMoved(true);
+        profiles.before.complete(null);
+        composter.settle(player);
+        profiles.answer(true);
+        composter(0, 0);
+        assertTrue(TestMoves.open(composter, GARDEN) == 0);
+    }
+
+    @Test
+    void aCoopPayoutBringsItsNoteAlong() {
+        for (boolean saved : new boolean[]{true, false}) {
+            String note = collectedAndMoved(saved);
+            profiles.setNote(PLAYER, "m1");
+            new ItemMoves(profiles).paidOut(PLAYER, PROFILE, note);
+            assertTrue(profiles.note(PLAYER).endsWith(" m1"));
+            profiles.before = CompletableFuture.completedFuture(null);     // its row is gone
+            composter.settle(player);
+            profiles.answer(true);
+            composter(saved ? 0 : 3, 0);
+            assertTrue(TestMoves.open(composter, GARDEN) == 0);
+            owners.when(() -> GardenOwners.profileOf(GARDEN)).thenReturn(PROFILE);
+        }
+    }
+
+    @Test
+    void aPayoutDoesNotPushOutThePlayersOwnMoves() {
+        ItemMoves moves = new ItemMoves(profiles);
+        String own = "";
+        for (int i = 0; i < 200; i++) {
+            own = moves.begin(PLAYER);
+        }
+        String full = profiles.note(PLAYER).replace('m', 'c');
+        UUID coop = UUID.randomUUID();
+        moves.paidOut(PLAYER, coop, full);
+        moves.begin(PLAYER);
+        assertEquals(ItemMoves.Found.MADE, moves.check(GARDEN, PROFILE, own));
+        profiles.before = CompletableFuture.completedFuture(null);
+        assertEquals(ItemMoves.Found.UNTRACKED, moves.check(GARDEN, coop, "c0000000"), "it may have been there once");
+    }
+
+    @Test
+    void thePlayerIsNotSavedBeforeTheGarden() {
+        CompletableFuture<Void> sent = new CompletableFuture<>();
+        visitors.setGardenSaved(garden -> sent);
+        visitors.accept(player, guest().id());
+        profiles.answer(true);
+        assertEquals(0, copper, "nobody asked for a save yet");
+        sent.complete(null);
+        profiles.answer(true);
+        served(1);
+    }
+
+    @Test
+    void aGardenThatCouldNotBeSentPaysNothing() {
+        visitors.setGardenSaved(garden -> CompletableFuture.failedFuture(new java.io.IOException("lost")));
+        visitors.accept(player, guest().id());
+        profiles.answer(true);
+        assertEquals(0, copper);
+        visitors.setGardenSaved(garden -> CompletableFuture.completedFuture(null));
+        visitors.settle(player);
+        profiles.answer(true);
+        served(1);
     }
 
     @Test

@@ -55,12 +55,29 @@ public record StorageSettings(@Nullable SqlSettings database, String server, boo
             database = SqlSettings.of(mysql, "royalgarden");
         }
         return new StorageSettings(database, server(host, folder, hostFolder),
-                !host.getString("world.slime-data-source", "file").trim().equalsIgnoreCase("mysql"));
+                !worldsInDatabase(host.getString("world.slime-data-source", "file").trim()));
+    }
+
+    // RoyalSkyblock versions up to 2026.52.5 read mariadb as a typo there and keep the worlds in files
+    private static boolean worldsInDatabase(String source) {
+        if (!namesDatabase(source) || source.equalsIgnoreCase("mysql")) {
+            return namesDatabase(source);
+        }
+        try {
+            com.mystipixel.royalskyblock.data.SqlSettings.class.getMethod("isMysql", String.class);
+            return true;
+        } catch (NoSuchMethodException | LinkageError older) {
+            return false;
+        }
+    }
+
+    private static boolean namesDatabase(String type) {
+        return type.equalsIgnoreCase("mysql") || type.equalsIgnoreCase("mariadb");
     }
 
     private static boolean isMysql(ConfigurationSection config) throws InvalidException {
         String type = config.getString("storage.type", "local").trim();
-        if (type.equalsIgnoreCase("mysql") || type.equalsIgnoreCase("mariadb")) {
+        if (namesDatabase(type)) {
             return true;
         }
         if (type.equalsIgnoreCase("local")) {

@@ -55,12 +55,16 @@ public record StorageSettings(@Nullable SqlSettings database, String server, boo
             database = SqlSettings.of(mysql, "royalgarden");
         }
         return new StorageSettings(database, server(host, folder, hostFolder),
-                !host.getString("world.slime-data-source", "file").trim().equalsIgnoreCase("mysql"));
+                !namesDatabase(host.getString("world.slime-data-source", "file").trim()));
+    }
+
+    private static boolean namesDatabase(String type) {
+        return type.equalsIgnoreCase("mysql") || type.equalsIgnoreCase("mariadb");
     }
 
     private static boolean isMysql(ConfigurationSection config) throws InvalidException {
         String type = config.getString("storage.type", "local").trim();
-        if (type.equalsIgnoreCase("mysql") || type.equalsIgnoreCase("mariadb")) {
+        if (namesDatabase(type)) {
             return true;
         }
         if (type.equalsIgnoreCase("local")) {

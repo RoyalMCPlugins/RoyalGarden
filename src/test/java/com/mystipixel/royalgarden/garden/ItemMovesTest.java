@@ -358,6 +358,8 @@ class ItemMovesTest {
         assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"));
         now[0] += 2 * 60_000;
         assertEquals(ItemMoves.Found.UNTRACKED, moves.check(GARDEN, other, "m1"));
+        now[0] += 60 * 60_000;
+        assertEquals(ItemMoves.Found.UNKNOWN, moves.check(GARDEN, other, "m1"), "another time, another outage");
     }
 
     @Test

@@ -73,8 +73,11 @@ public final class ItemMoves {
 
     private final Profiles profiles;
     private final Map<UUID, Asked> asked = new HashMap<>();
-    private final Map<UUID, Long> failingSince = new HashMap<>();
+    private final Map<UUID, Failing> failing = new HashMap<>();
     private final LongSupplier clock;
+
+    private record Failing(long since, long last) {
+    }
 
     // the note of another profile of a player, good for a moment
     private record Asked(UUID profile, CompletableFuture<String> note, long since) {
@@ -182,10 +185,14 @@ public final class ItemMoves {
         }
         if (before.isCompletedExceptionally()) {
             asked.remove(player);                      // the next call asks again
-            long since = failingSince.computeIfAbsent(player, none -> clock.getAsLong());
-            return clock.getAsLong() - since < GIVE_UP_MILLIS ? Found.UNKNOWN : Found.UNTRACKED;
+            long at = clock.getAsLong();
+            Failing so = failing.get(player);
+            // counted anew when nobody asked for a while
+            so = new Failing(so == null || at - so.last() > GIVE_UP_MILLIS ? at : so.since(), at);
+            failing.put(player, so);
+            return at - so.since() < GIVE_UP_MILLIS ? Found.UNKNOWN : Found.UNTRACKED;
         }
-        failingSince.remove(player);
+        failing.remove(player);
         String then = before.join();
         if (then == null) {
             return ids(now).contains(paid(profile)) ? Found.NOT_MADE : Found.UNTRACKED;

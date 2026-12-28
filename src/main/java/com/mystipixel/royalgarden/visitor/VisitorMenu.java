@@ -5,6 +5,7 @@ import com.destroystokyo.paper.profile.ProfileProperty;
 import com.mystipixel.royalgarden.config.ItemSpec;
 import com.mystipixel.royalgarden.config.Messages;
 import com.mystipixel.royalgarden.garden.GardenOwners;
+import com.mystipixel.royalgarden.hooks.RoyalItemsHook;
 import com.mystipixel.royalskyblock.util.Text;
 import com.willfp.eco.core.gui.menu.Menu;
 import com.willfp.eco.core.gui.menu.MenuBuilder;
@@ -297,7 +298,7 @@ public final class VisitorMenu {
 
     private ItemStack wantedIcon(Player viewer, Offer.Wanted wanted) {
         TestableItem item = VisitorService.lookup(wanted.item());
-        ItemStack stack = item == null ? new ItemStack(Material.BARRIER) : item.getItem().clone();
+        ItemStack stack = item == null ? new ItemStack(Material.BARRIER) : RoyalItemsHook.icon(item.getItem());
         long have = item == null ? 0 : VisitorService.count(viewer.getInventory(), item);
         String[] placeholders = {
                 "%item%", service.itemName(wanted),

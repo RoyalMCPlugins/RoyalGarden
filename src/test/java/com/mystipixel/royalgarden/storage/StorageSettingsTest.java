@@ -39,6 +39,13 @@ class StorageSettingsTest {
     }
 
     @Test
+    void mariadbIsTheDatabaseForTheWorldsToo() throws Exception {
+        String host = "{storage: {server-id: a, mysql: {host: db}}, world: {slime-data-source: MariaDB}}";
+        assertFalse(read("storage: {type: mariadb}", host).fileWorlds());
+        assertTrue(read("storage: {type: mariadb}", host.replace("MariaDB", "file")).fileWorlds());
+    }
+
+    @Test
     void aTypoIsNotTakenForFiles() {
         assertThrows(StorageSettings.InvalidException.class, () -> read("storage: {type: mysq}", "{}"));
     }

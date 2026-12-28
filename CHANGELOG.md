@@ -1,3 +1,11 @@
+## 2026.52.5 - 2026-12-27
+
+### Before you update
+- Nothing to do. No settings or data change.
+
+### Fixes
+- With RoyalItems 2026.52.2 or newer, the items a visitor asks for show the RoyalItems lines in the visitor menu, also when RoyalItems doesn't write them on the item.
+
 ## 2026.52.4 - 2026-12-27
 
 ### Before you update
